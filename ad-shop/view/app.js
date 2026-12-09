@@ -36,7 +36,7 @@ async function encodePicture(file) {
 }
 function picture(item, className) {
   const fallback = thumbnail(item.category);
-  const src = item.has_image ? `/api/product-image?id=${encodeURIComponent(item.id)}` : fallback;
+  const src = item.has_image ? `/api/products/${encodeURIComponent(item.id)}/image` : fallback;
   return `<img class="${className}${item.has_image ? ' uploaded-picture' : ''}" src="${src}" alt="${esc(item.has_image ? item.title : item.category + '分类配图')}" ${item.has_image ? `data-picture-fallback="${fallback}"` : ''}>`;
 }
 function bindPictures(parent) {
@@ -51,7 +51,7 @@ function detail(item) {
   const price = yuan(item);
   dialog(item.title,`${picture(item,'detail-picture')}<span class="category">${esc(item.category)}</span><h2>${esc(item.title)}</h2><p class="product-price">${price ? `¥ ${price}` : '暂未标价'}</p><p class="published-copy">${esc(body(item))}</p>`);
   bindPictures($('dialog-body'));
-  api('browse',{product:item.id,category:item.category},Site.config.platform).catch(error=>console.warn('Could not record product view',error));
+  api('POST','browsing-events',{product:item.id,category:item.category},Site.config.platform).catch(error=>console.warn('Could not record product view',error));
 }
 function render() {
   const query=$('search').value.trim().toLowerCase();
@@ -61,7 +61,7 @@ function render() {
   bindPictures($('content'));
   document.querySelectorAll('[data-product]').forEach(button=>button.onclick=run(()=>detail(products.find(item=>item.id==button.dataset.product))));
 }
-async function reload(){products=await api('content');render();}
+async function reload(){products=await api('GET','products');render();}
 function promote() {
   const active = products.filter(item => item.active);
   if (!active.length) {
@@ -80,7 +80,7 @@ function promote() {
     Site.budgetField
   ], async data => {
     const item = find(data.product);
-    await api('submit', {...data,budget:Math.round(Number(data.budget)*100),category:item.category,landing:landing(item)}, Site.config.platform);
+    await api('POST','ads', {...data,budget:Math.round(Number(data.budget)*100),category:item.category,landing:landing(item)}, Site.config.platform);
   }, {
     intro:'选好商品后会自动带入商品分类和详情页。', label:'提交审核', message:'广告已提交，可前往星投广告查看审核进度。',
     onChange:({product}, {changed,input})=>{

@@ -18,4 +18,21 @@
 
 
 投放费用均以分存储；媒体统计中的 cents 为收益分。预置三条已通过审核的广告。管理员也可审核商家新建广告。
-新版在本机 Tomcat/MySQL 环境通过 15 项接口联调。Docker 和真实跨主域名 HTTPS 验收尚未执行。旧版测试结果仅作历史记录。
+
+## HTTP API
+
+接口以 `/api` 开头。带请求体的写操作接收 `application/json`。成功创建返回 `201`，可单独读取的资源会附带 `Location`。成功修改或删除返回 `204`，资源不存在返回 `404`，方法不支持返回 `405` 和 `Allow`。浏览器跨站请求可以通过 `OPTIONS` 预检。
+
+| 资源 | 方法和路径 |
+| --- | --- |
+| 账号和会话 | `POST /accounts`；`GET /session`、`POST /session`、`DELETE /session` |
+| 商品、新闻、社区帖子 | 分别用 `/products`、`/articles`、`/posts`。集合支持 `GET` 和 `POST`，单条资源支持 `GET`、`PATCH` 和 `DELETE`。商城图片用 `GET /products/{id}/image` |
+| 广告 | `GET /ads`、`POST /ads`、`GET /ads/{id}`、`PATCH /ads/{id}`；`PUT /ads/{id}/approval` 提交审核结果，`PUT /ads/{id}/status` 设置投放状态 |
+| 商品浏览与广告分发 | `POST /browsing-events`、`POST /ad-deliveries`、`GET /ad-deliveries/{id}`。没有可投广告时，创建分发返回 `204` |
+| 曝光与点击 | `PUT /ad-deliveries/{id}/impression`、`PUT /ad-deliveries/{id}/click` |
+| 广告位 | `GET /slots`、`PUT /slots/{site}` |
+| 会员、兴趣与报表 | `GET /members`、`POST /members`、`PATCH /members?username=…`、`GET /profiles`、`DELETE /profiles?who=…`、`GET /stats` |
+
+商城和媒体站点按相同的资源路径向广告平台转发已登录用户的请求，身份从各站自己的会话获取。前端与 `test-local.py`、`test-concurrency.py` 都使用新接口。旧版 `/login`、`/content-edit`、`/ad` 等动作路径已移除。部署时一起更新四站的前端和后端。
+
+旧版联调结果见本机测试记录。真实跨主域名 HTTPS 的部署验证需在服务器环境执行。

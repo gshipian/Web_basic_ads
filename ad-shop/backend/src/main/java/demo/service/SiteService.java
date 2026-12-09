@@ -7,7 +7,6 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
-import java.sql.SQLIntegrityConstraintViolationException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import javax.crypto.Mac;
@@ -64,12 +63,7 @@ public final class SiteService implements AutoCloseable {
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         String hash = HexFormat.of().formatHex(salt) + ":" + hashPassword(password, salt);
-        try {
-            dao.insertMember(canonicalPhone, username, hash, role);
-        } catch (SQLIntegrityConstraintViolationException duplicate) {
-            if (duplicate.getErrorCode() != 1062) throw duplicate;
-            throw new IllegalArgumentException("该手机号或账号已在本站注册");
-        }
+        dao.insertMember(canonicalPhone, username, hash, role);
     }
 
     public static String normalizePhone(String phone) {
@@ -89,7 +83,7 @@ public final class SiteService implements AutoCloseable {
                 hmac.doFinal(("ads-phone:" + normalizePhone(phone)).getBytes(StandardCharsets.UTF_8)));
     }
 
-    public void submitAd(String phone, String title, String category, String product,
+    public long submitAd(String phone, String title, String category, String product,
                          String landing, String budgetValue) throws Exception {
         var merchants = dao.findMerchantByPhone(phone);
         if (merchants.isEmpty()) throw new SecurityException("请使用与平台商家账号绑定的手机号提交");
@@ -100,7 +94,7 @@ public final class SiteService implements AutoCloseable {
         if (!List.of("http", "https").contains(link.getScheme())) {
             throw new IllegalArgumentException("落地页地址无效");
         }
-        dao.insertAd(owner, title, category, product, link.toString(), budget);
+        return dao.insertAd(owner, title, category, product, link.toString(), budget);
     }
 
     public Map<String, Object> selectAd(String who, String site) throws Exception {
@@ -126,6 +120,10 @@ public final class SiteService implements AutoCloseable {
         return dao.findProductImage(id);
     }
 
+    public Map<String, Object> findContent(String id) throws Exception {
+        return dao.findContent(id).stream().findFirst().orElse(null);
+    }
+
     public void editContent(String id, String title, String category, String body, String active,
                             String price, String picture, boolean removeImage) throws Exception {
         byte[] image = productImage(picture);
@@ -136,8 +134,8 @@ public final class SiteService implements AutoCloseable {
         dao.deleteContent(id);
     }
 
-    public void addContent(String title, String category, String body, String price, String picture) throws Exception {
-        dao.addContent(title, category, body, priceCents(price), productImage(picture));
+    public long addContent(String title, String category, String body, String price, String picture) throws Exception {
+        return dao.addContent(title, category, body, priceCents(price), productImage(picture));
     }
 
     static Integer priceCents(String price) {
@@ -174,8 +172,8 @@ public final class SiteService implements AutoCloseable {
         throw new IllegalArgumentException("商品图片格式或尺寸无效");
     }
 
-    public void recordBrowse(String who, String product, String category) throws Exception {
-        dao.recordBrowse(who, product, category);
+    public long recordBrowse(String who, String product, String category) throws Exception {
+        return dao.recordBrowse(who, product, category);
     }
 
     public List<Map<String, Object>> listAds(String username, String role) throws Exception {

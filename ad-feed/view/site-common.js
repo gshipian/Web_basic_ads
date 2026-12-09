@@ -3,23 +3,22 @@ window.Site = (() => {
   let config;
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  async function api(path, data, base = '') {
-    if (base && config?.user) {
-      const [action, query] = path.split('?');
-      data = {...Object.fromEntries(new URLSearchParams(query || '')), ...(data || {}), action};
-      path = 'relay'; base = '';
-    } else if (base) {
-      if (data) data = {...data, anonymous: 1};
-      else path += (path.includes('?') ? '&' : '?') + 'anonymous=1';
-    }
+  async function api(method, path, data, base = '') {
+    if (base && config?.user) base = '';
+    else if (base) path += (path.includes('?') ? '&' : '?') + 'anonymous=1';
     const response = await fetch(base + '/api/' + path, {
       credentials: 'include',
-      ...(data ? {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(data)} : {})
+      method,
+      ...(data != null ? {headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {})
     });
+    if (response.status === 204) return null;
     const result = await response.json().catch(() => null);
     if (!result) throw Error('服务暂时无法响应，请稍后重试');
     if (!response.ok) throw Error(result.error || '请求失败，请稍后重试');
     return result;
+  }
+  function catalog() {
+    return {shop:'products',news:'articles',feed:'posts',platform:'content'}[config.site];
   }
   function toast(message) {
     $('notice').textContent = message;
@@ -249,12 +248,12 @@ window.Site = (() => {
       normalize:phoneNumber,validate:v=>/^1[3-9][0-9]{9}$/.test(v) ? '' : '请输入有效的 11 位中国大陆手机号'});
     return fields;
   }
-  const login = data => api('login', {username:data.username,password:data.password});
+  const login = data => api('POST','session', {username:data.username,password:data.password});
   function accountForm(registering, username = '', notice = '') {
     const fields = accountFields(registering, username);
     let needsLogin = false;
     form(registering ? '注册本站账号' : '登录本站', fields, async data => {
-      if (registering) await api('register', data);
+      if (registering) await api('POST','accounts', data);
       try { await login(data); }
       catch (error) {
         if (!registering) throw error;
@@ -313,7 +312,7 @@ window.Site = (() => {
   };
   function body(item) { return !item.body || item.body === '课堂演示内容，点击了解详情。' ? (text[item.category] || '发现新的生活灵感，关注每一个值得记录的细节。') : item.body; }
   async function init() {
-    config = await api('config');
+    config = await api('GET','session');
     if ($('identity')) $('identity').textContent = config.user || '欢迎来访';
     for (const [id, registering] of [['login',false], ['register',true]]) {
       const button = $(id);
@@ -322,7 +321,7 @@ window.Site = (() => {
         button.onclick = () => accountForm(registering);
       }
     }
-    if ($('logout')) { $('logout').hidden=!config.user; $('logout').onclick=run(async()=>{await api('logout',{});location.reload();}); }
+    if ($('logout')) { $('logout').hidden=!config.user; $('logout').onclick=run(async()=>{await api('DELETE','session');location.reload();}); }
     $('dialog-close').onclick=close;
     $('dialog').addEventListener('click',e=>{if(e.target===$('dialog') && !$('edit-form'))close();});
     $('dialog').addEventListener('cancel',e=>{if ($('dialog').querySelector('form[aria-busy="true"]')) e.preventDefault();});
@@ -330,14 +329,14 @@ window.Site = (() => {
   }
   async function ad(container, site) {
     container.innerHTML = '<p class="muted">正在加载推荐…</p>';
-    const creative = await api('ad?site='+site, null, config.platform);
-    if (creative.empty) {container.innerHTML='<p class="muted">暂时没有可展示的广告</p>';return;}
+    const creative = await api('POST','ad-deliveries',{site},config.platform);
+    if (!creative) {container.innerHTML='<p class="muted">暂时没有可展示的广告</p>';return;}
     container.innerHTML=`<div class="ad-label">广告 · 为你精选</div><img class="ad-picture" src="${thumbnail(creative.category)}" alt="${escape(creative.category)}商品插图"><div class="ad-copy"><span class="category">${escape(creative.category)}</span><h3>${escape(creative.title)}</h3><p>发现与你的兴趣相遇的好物。</p><button class="ad-cta">了解详情</button></div>`;
     container.querySelector('button').onclick=run(async()=>{
-      await api('event',{id:creative.delivery,type:'click'},config.platform);
+      await api('PUT','ad-deliveries/'+creative.delivery+'/click',null,config.platform);
       location.href=creative.landing;
     });
-    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();api('event',{id:creative.delivery,type:'view'},config.platform).catch(e=>toast(e.message));}});
+    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();api('PUT','ad-deliveries/'+creative.delivery+'/impression',null,config.platform).catch(e=>toast(e.message));}});
     observer.observe(container);
   }
   function bindSearch(render) {
@@ -376,10 +375,10 @@ window.Site = (() => {
       form(`${item ? '编辑' : copy.create}${copy.noun}`, fields, async data => {
         if (copy.prepare) data = await copy.prepare(data);
         if (item) {
-          await api('content-edit', {...data,id:item.id,
+          await api('PATCH',catalog()+'/'+item.id, {...data,
             title:data.title === original.title.trim() ? item.title : data.title,
             body:data.body === original.body.trim() ? item.body : data.body});
-        } else { await api('content-save', data); }
+        } else { await api('POST',catalog(),data); }
         if (!item) { try { sessionStorage.removeItem(draftKey); } catch {} }
       }, {
         label:item ? '保存修改' : copy.publish, message:item ? '修改已保存' : copy.success,
@@ -416,7 +415,7 @@ window.Site = (() => {
       $('dialog-body').querySelectorAll('[data-edit]').forEach(button=>button.onclick=()=>edit(items.find(item=>String(item.id) === button.dataset.edit)));
       $('dialog-body').querySelectorAll('[data-delete]').forEach(button=>button.onclick=run(async()=>{
         if (!confirm(`确认删除这条${copy.noun}？`)) return;
-        await api('content-delete',{id:button.dataset.delete});
+        await api('DELETE',catalog()+'/'+button.dataset.delete);
         close();
         await reload();
       }));

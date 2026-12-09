@@ -45,11 +45,15 @@ public final class SiteDao implements AutoCloseable {
         }
     }
 
+    public List<Map<String, Object>> findContent(String id) throws Exception {
+        return Database.query(connection, "SELECT id,title,category,body,active,price_cents,image_jpeg IS NOT NULL AS has_image FROM content WHERE id=?", id);
+    }
+
     public void editContent(String id, String title, String category, String body, String active,
                             Integer priceCents, byte[] image, boolean removeImage) throws Exception {
         Database.exec(connection,
                 """
-                UPDATE content SET title=?,category=?,body=?,active=?,price_cents=COALESCE(?,price_cents),
+                UPDATE content SET title=COALESCE(?,title),category=COALESCE(?,category),body=COALESCE(?,body),active=COALESCE(?,active),price_cents=COALESCE(?,price_cents),
                 image_jpeg=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_jpeg) END WHERE id=?
                 """, title, category, body, active, priceCents, removeImage, image, id);
     }
@@ -59,8 +63,8 @@ public final class SiteDao implements AutoCloseable {
                 "DELETE FROM content WHERE id=?", id);
     }
 
-    public void addContent(String title, String category, String body, Integer priceCents, byte[] image) throws Exception {
-        Database.exec(connection,
+    public long addContent(String title, String category, String body, Integer priceCents, byte[] image) throws Exception {
+        return Database.insert(connection,
                 "INSERT INTO content(title,category,body,price_cents,image_jpeg) VALUES(?,?,?,?,?)",
                 title, category, body, priceCents, image);
     }
@@ -70,8 +74,8 @@ public final class SiteDao implements AutoCloseable {
                 "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
     }
 
-    public void recordBrowse(String who, String product, String category) throws Exception {
-        Database.exec(connection,
+    public long recordBrowse(String who, String product, String category) throws Exception {
+        return Database.insert(connection,
                 "INSERT INTO events(who,product,category) VALUES(?,?,?)", who, product, category);
     }
 
@@ -90,8 +94,8 @@ public final class SiteDao implements AutoCloseable {
                 "SELECT username FROM users WHERE phone=? AND role='merchant' AND enabled=1", phone);
     }
 
-    public void insertAd(String owner, String title, String category, String product, String landing, int budget) throws Exception {
-        Database.exec(connection,
+    public long insertAd(String owner, String title, String category, String product, String landing, int budget) throws Exception {
+        return Database.insert(connection,
                 "INSERT INTO ads(owner,title,category,product,landing,budget) VALUES(?,?,?,?,?,?)", owner, title, category, product, landing, budget);
     }
 

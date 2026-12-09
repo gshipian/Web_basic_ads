@@ -127,15 +127,16 @@ foreach($site in $names){
  $port=$BasePort+[Array]::IndexOf($names,$site);$ready=$false
  for($i=0;$i -lt 30;$i++){
   try {
-   $config=Read-LocalWebsite $port 'config' | ConvertFrom-Json
+  $config=Read-LocalWebsite $port 'session' | ConvertFrom-Json
    if($config.site -eq $site){$ready=$true;break}
   } catch {}
   Start-Sleep -Milliseconds 500
  }
  if(!$ready){throw "Website $site not ready. Read $run\$site\logs\error.log"}
  try {
-  $content=Read-LocalWebsite $port 'content'
-  if(!$content.TrimStart().StartsWith('[')){throw 'Expected a JSON array from /api/content.'}
+ $catalog=@{shop='products'; platform='content'; news='articles'; feed='posts'}[$site]
+ $content=Read-LocalWebsite $port $catalog
+ if(!$content.TrimStart().StartsWith('[')){throw "Expected a JSON array from /api/$catalog."}
  } catch {
   throw "Website $site could not load public content. $($_.Exception.Message) Read $run\$site\logs\error.log"
  }

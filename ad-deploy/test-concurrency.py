@@ -12,7 +12,6 @@ import json
 import statistics
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 BASE_PORT=int(os.environ.get('AD_TEST_BASE_PORT','19100'))
@@ -28,10 +27,15 @@ class Visitor:
         self.latencies=[]
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
 
-    def request(self,site,path,data=None,status=200):
+    def request(self,site,path,data=None,status=None,method=None):
+        method=method or ('POST' if data is not None else 'GET')
+        status=status if status is not None else {'POST':201,'PUT':204}.get(method,200)
+        headers={'Origin':SITES[site],'Cookie':'; '.join(f'{k}={v}' for k,v in self.cookies.items())}
+        if data is not None:
+            headers['Content-Type']='application/json'
         req=urllib.request.Request(SITES[site]+path,
-            data=urllib.parse.urlencode(data).encode() if data is not None else None,
-            headers={'Origin':SITES[site],'Cookie':'; '.join(f'{k}={v}' for k,v in self.cookies.items())})
+            data=json.dumps(data,ensure_ascii=False).encode() if data is not None else None,
+            headers=headers,method=method)
         started=time.perf_counter()
         try:
             response=self.opener.open(req,timeout=20)
@@ -49,9 +53,9 @@ class Visitor:
     def login(self,username):
         names={'shop':username,'news':'news-'+username,'feed':'feed-'+username}
         for site,name in names.items():
-            self.request(site,'/api/login',{'username':name,'password':'demo123'})
-            assert self.request(site,'/api/config')['user']==name
-        assert self.request('platform','/api/config')['user']==''
+            self.request(site,'/api/session',{'username':name,'password':'demo123'})
+            assert self.request(site,'/api/session')['user']==name
+        assert self.request('platform','/api/session')['user']==''
 
 def scenario(index,authenticated):
     client=Visitor()
@@ -59,22 +63,19 @@ def scenario(index,authenticated):
     category={1:'数码',2:'运动',3:'食品'}[product]
     for site in SITES:
         assert '<html' in client.request(site,'/').lower()
-    assert len(client.request('shop','/api/content'))>=3
+    assert len(client.request('shop','/api/products'))>=3
     if authenticated:
         client.login('user'+str(product))
-        client.request('shop','/api/relay',{'action':'browse','product':product,'category':category})
+        client.request('shop','/api/browsing-events',{'product':product,'category':category})
     else:
-        client.request('platform','/api/browse',{'product':product,'category':category,'anonymous':1})
+        client.request('platform','/api/browsing-events?anonymous=1',{'product':product,'category':category})
     for site in ['news','feed']:
-        ad=(client.request(site,'/api/relay',{'action':'ad','site':site}) if authenticated else
-            client.request('platform','/api/ad?'+urllib.parse.urlencode({'site':site,'anonymous':1})))
+        target=site if authenticated else 'platform'
+        query='' if authenticated else '?anonymous=1'
+        ad=client.request(target,'/api/ad-deliveries'+query,{'site':site})
         assert str(ad['product'])==str(product),('interest leaked',index,product,ad)
-        for event in ['view','click','view','click']:
-            values={'id':ad['delivery'],'type':event}
-            if authenticated:
-                client.request(site,'/api/relay',{'action':'event',**values})
-            else:
-                client.request('platform','/api/event',{**values,'anonymous':1})
+        for event in ['impression','click','impression','click']:
+            client.request(target,f"/api/ad-deliveries/{ad['delivery']}/{event}"+query,method='PUT')
     return client.latencies
 
 def phase(users,authenticated):
