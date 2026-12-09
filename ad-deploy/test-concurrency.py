@@ -47,16 +47,11 @@ class Visitor:
             return json.loads(text) if text.startswith(('{','[')) else text
 
     def login(self,username):
-        self.request('platform','/api/config')
-        self.request('platform','/api/login',{'username':username,'password':'demo123'})
-        for site in ['shop','news','feed']:
-            self.request(site,'/api/config')
-            link=self.request('platform','/api/authorize?'+urllib.parse.urlencode({'target':SITES[site]}))['url']
-            self.request(site,'/api/callback?'+urllib.parse.urlsplit(link).query,status=302)
-            assert self.request(site,'/api/config')['user']==username
-        # Subsequent requests only use the local website's authenticated session.
-        self.cookies.pop('AD_PLATFORM',None)
-        self.cookies.pop('visitor',None)
+        names={'shop':username,'news':'news-'+username,'feed':'feed-'+username}
+        for site,name in names.items():
+            self.request(site,'/api/login',{'username':name,'password':'demo123'})
+            assert self.request(site,'/api/config')['user']==name
+        assert self.request('platform','/api/config')['user']==''
 
 def scenario(index,authenticated):
     client=Visitor()

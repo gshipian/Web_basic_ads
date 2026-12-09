@@ -1,7 +1,6 @@
 package demo.controller;
 
 import com.google.gson.Gson;
-import com.google.gson.JsonParser;
 import demo.service.SiteService;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.*;
@@ -21,7 +20,7 @@ public class Api extends HttpServlet {
     private final String internalKey = System.getenv("INTERNAL_KEY");
 
     private static final Set<String> GET_PATHS = Set.of(
-            "/config", "/content", "/authorize", "/callback", "/ad", "/ads",
+            "/config", "/content", "/ad", "/ads",
             "/stats", "/profiles", "/members", "/slots");
 
     @Override
@@ -52,16 +51,12 @@ public class Api extends HttpServlet {
                 result = Map.of("site", site, "platform", platform, "user", uid(q), "role", role(q));
             } else if (path.equals("/logout")) {
                 q.getSession().invalidate();
-                r.addHeader("Set-Cookie", "visitor=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=None");
             } else if (!site.equals("platform") && path.equals("/relay")) {
                 relay(q, r);
                 return;
-            } else if (!site.equals("platform") && path.equals("/callback")) {
-                callback(q, r);
-                return;
             } else {
                 try (var service = new SiteService()) {
-                    result = dispatch(q, r, path, origins, service);
+                    result = dispatch(q, r, path, service);
                 }
             }
             r.getWriter().print(gson.toJson(result));
@@ -74,8 +69,16 @@ public class Api extends HttpServlet {
     }
 
     private Object dispatch(HttpServletRequest q, HttpServletResponse r, String path,
-                            List<String> origins, SiteService service) throws Exception {
+                            SiteService service) throws Exception {
         switch (path) {
+            case "/register":
+                requireSameSite(q);
+                service.register(arg(q, "username"), arg(q, "password"), arg(q, "phone"));
+                break;
+            case "/login":
+                requireSameSite(q);
+                saveSession(q, service.login(arg(q, "username"), arg(q, "password")));
+                break;
             case "/content": return service.listContent();
             case "/content-edit":
                 requireContentEditor(q);
@@ -92,36 +95,20 @@ public class Api extends HttpServlet {
                 break;
             default:
                 if (!site.equals("platform")) throw new IllegalArgumentException("未知接口");
-                return dispatchPlatform(q, r, path, origins, service);
+                return dispatchPlatform(q, r, path, service);
         }
         return Map.of("ok", true);
     }
 
     private Object dispatchPlatform(HttpServletRequest q, HttpServletResponse r, String path,
-                                    List<String> origins, SiteService service) throws Exception {
-        String verified = arg(q, "anonymous").equals("1") ? "" : uid(q);
-        if (Objects.equals(q.getHeader("X-Key"), internalKey) && q.getHeader("X-User") != null) {
-            verified = q.getHeader("X-User");
-        }
-        String who = verified.isEmpty() ? guest(q, r) : "u:" + verified;
+                                    SiteService service) throws Exception {
+        String phone = platformPhone(q, path);
         switch (path) {
-            case "/login":
-                var account = service.login(arg(q, "username"), arg(q, "password"));
-                saveSession(q, account.get("username"), account.get("role"));
-                break;
-            case "/authorize":
-                if (uid(q).isEmpty()) throw new SecurityException("请先登录");
-                String target = arg(q, "target");
-                if (!origins.contains(target)) throw new SecurityException("回调地址无效");
-                return Map.of("url", target + "/api/callback?code=" + service.issueCode(uid(q), role(q), target));
-            case "/exchange":
-                if (!Objects.equals(q.getHeader("X-Key"), internalKey)) throw new SecurityException("凭证无效");
-                return service.exchangeCode(arg(q, "code"), arg(q, "target"));
             case "/browse":
-                service.recordBrowse(who, arg(q, "product"), arg(q, "category"));
+                service.recordBrowse(adIdentity(q, r, phone), arg(q, "product"), arg(q, "category"));
                 break;
             case "/ad":
-                return service.selectAd(who, arg(q, "site"));
+                return service.selectAd(adIdentity(q, r, phone), arg(q, "site"));
             case "/event":
                 service.recordAdEvent(arg(q, "id"), arg(q, "type"));
                 break;
@@ -129,7 +116,7 @@ public class Api extends HttpServlet {
                 require(q, "admin", "merchant");
                 return service.listAds(uid(q), role(q));
             case "/submit":
-                service.submitAd(verified, arg(q, "title"), arg(q, "category"),
+                service.submitAd(phone, arg(q, "title"), arg(q, "category"),
                         arg(q, "product"), arg(q, "landing"), arg(q, "budget"));
                 break;
             case "/review":
@@ -155,7 +142,7 @@ public class Api extends HttpServlet {
                 break;
             case "/member-add":
                 require(q, "admin");
-                service.addMember(arg(q, "username"), arg(q, "password"), arg(q, "role"));
+                service.addMember(arg(q, "username"), arg(q, "password"), arg(q, "phone"), arg(q, "role"));
                 break;
             case "/profiles":
                 require(q, "admin");
@@ -180,37 +167,61 @@ public class Api extends HttpServlet {
         return Map.of("ok", true);
     }
 
-    private void relay(HttpServletRequest q, HttpServletResponse r) throws Exception {
-        if (uid(q).isEmpty()) throw new SecurityException("尚未登录");
-        String action = arg(q, "action");
-        if (!List.of("browse", "ad", "event", "submit").contains(action)) {
-            throw new SecurityException("接口不允许转发");
+    private void requireSameSite(HttpServletRequest q) {
+        String origin = q.getHeader("Origin");
+        if (origin != null && !origin.equals(System.getenv("PUBLIC_URL"))) {
+            throw new SecurityException("请在本站完成注册或登录");
         }
+    }
+
+    private String platformPhone(HttpServletRequest q, String path) {
+        String source = q.getHeader("X-Site");
+        String forwardedPhone = q.getHeader("X-Phone");
+        if (source != null || forwardedPhone != null || q.getHeader("X-Key") != null) {
+            if (internalKey == null || internalKey.isBlank()
+                    || !Objects.equals(q.getHeader("X-Key"), internalKey)
+                    || !allowedRelay(source, path.substring(1))) {
+                throw new SecurityException("无效的站间请求");
+            }
+            if ("/ad".equals(path) && !source.equals(arg(q, "site"))) {
+                throw new SecurityException("广告位必须属于请求站点");
+            }
+            return SiteService.normalizePhone(Objects.toString(forwardedPhone, ""));
+        }
+        return arg(q, "anonymous").equals("1") ? "" : sessionPhone(q);
+    }
+
+    private String adIdentity(HttpServletRequest q, HttpServletResponse r, String phone) throws Exception {
+        return phone.isEmpty() ? guest(q, r) : SiteService.phoneIdentity(phone, internalKey);
+    }
+
+    private static boolean allowedRelay(String site, String action) {
+        return ("shop".equals(site) && List.of("browse", "submit").contains(action))
+                || (("news".equals(site) || "feed".equals(site)) && List.of("ad", "event").contains(action));
+    }
+
+    private void relay(HttpServletRequest q, HttpServletResponse r) throws Exception {
+        String phone = sessionPhone(q);
+        if (phone.isEmpty()) throw new SecurityException("尚未登录");
+        String action = arg(q, "action");
+        if (!allowedRelay(site, action)) throw new SecurityException("接口不允许转发");
+        if (action.equals("submit")) require(q, "merchant");
         var form = new StringJoiner("&");
         q.getParameterMap().forEach((key, values) -> {
-            if (!key.equals("action")) form.add(encode(key) + "=" + encode(values[0]));
+            if (!List.of("action", "phone", "site").contains(key)) {
+                form.add(encode(key) + "=" + encode(values[0]));
+            }
         });
-        var response = requestPlatform(action, form.toString(), uid(q));
-        r.setStatus(response.statusCode());
-        r.getWriter().print(response.body());
-    }
-
-    private void callback(HttpServletRequest q, HttpServletResponse r) throws Exception {
-        String form = "code=" + encode(arg(q, "code")) + "&target=" + encode(System.getenv("PUBLIC_URL"));
-        var response = requestPlatform("exchange", form, null);
-        if (response.statusCode() != 200) throw new SecurityException("登录交换失败");
-        var account = JsonParser.parseString(response.body()).getAsJsonObject();
-        saveSession(q, account.get("username").getAsString(), account.get("role").getAsString());
-        r.sendRedirect("/");
-    }
-
-    private HttpResponse<String> requestPlatform(String action, String form, String user) throws Exception {
+        if (action.equals("ad")) form.add("site=" + encode(site));
         var request = HttpRequest.newBuilder(URI.create(System.getenv("PLATFORM_INTERNAL") + "/api/" + action))
                 .header("X-Key", internalKey)
+                .header("X-Site", site)
+                .header("X-Phone", phone)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(form));
-        if (user != null) request.header("X-User", user);
-        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(form.toString())).build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        r.setStatus(response.statusCode());
+        r.getWriter().print(response.body());
     }
 
     private static String guest(HttpServletRequest q, HttpServletResponse r) {
@@ -238,10 +249,17 @@ public class Api extends HttpServlet {
         if (!Arrays.asList(roles).contains(role(q))) throw new SecurityException("请使用对应角色登录");
     }
 
-    private static void saveSession(HttpServletRequest q, Object user, Object role) {
+    private static void saveSession(HttpServletRequest q, Map<String, Object> account) {
+        var session = q.getSession();
         q.changeSessionId();
-        q.getSession().setAttribute("uid", user);
-        q.getSession().setAttribute("role", role);
+        session.setAttribute("uid", account.get("username"));
+        session.setAttribute("role", account.get("role"));
+        session.setAttribute("phone", account.get("phone"));
+    }
+
+    private static String sessionPhone(HttpServletRequest q) {
+        var session = q.getSession(false);
+        return session == null ? "" : Objects.toString(session.getAttribute("phone"), "");
     }
 
     private static String arg(HttpServletRequest q, String key) {
@@ -249,11 +267,11 @@ public class Api extends HttpServlet {
     }
 
     private static String uid(HttpServletRequest q) {
-        return Objects.toString(q.getSession().getAttribute("uid"), "");
+        return sessionPhone(q).isEmpty() ? "" : Objects.toString(q.getSession().getAttribute("uid"), "");
     }
 
     private static String role(HttpServletRequest q) {
-        return Objects.toString(q.getSession().getAttribute("role"), "");
+        return sessionPhone(q).isEmpty() ? "" : Objects.toString(q.getSession().getAttribute("role"), "");
     }
 
     private static String encode(String value) {

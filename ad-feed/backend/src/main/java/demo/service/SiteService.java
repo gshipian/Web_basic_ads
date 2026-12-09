@@ -4,6 +4,11 @@ import demo.dao.SiteDao;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.util.*;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -17,37 +22,73 @@ public final class SiteService implements AutoCloseable {
     @Override
     public void close() throws SQLException { dao.close(); }
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final byte[] LEGACY_SALT = "classroom-demo-salt".getBytes(StandardCharsets.UTF_8);
+
     public Map<String, Object> login(String username, String password) throws Exception {
-        var users = dao.findUser(username, hashPassword(password));
-        if (users.isEmpty()) throw new SecurityException("账号或密码错误");
+        if (username.length() > 60 || password.isEmpty() || password.length() > 128) {
+            throw new SecurityException("账号或密码错误");
+        }
+        var users = dao.findEnabledUser(username.strip());
+        if (users.isEmpty() || !verifyPassword(password, users.get(0).get("password_hash").toString())) {
+            throw new SecurityException("账号或密码错误");
+        }
         return users.get(0);
     }
 
-    public String issueCode(String username, String role, String target) throws Exception {
-        String code = UUID.randomUUID().toString();
-        dao.insertCode(code, username, role, target);
-        return code;
+    public void register(String username, String password, String phone) throws Exception {
+        createAccount(username, password, phone, "user");
     }
 
-    public Map<String, Object> exchangeCode(String code, String target) throws Exception {
-        return dao.inTransaction(() -> {
-            var codes = dao.lockCode(code, target);
-            if (codes.isEmpty()) throw new SecurityException("登录码失效");
-            dao.deleteCode(code);
-            return codes.get(0);
-        });
-    }
-
-    public void addMember(String username, String password, String role) throws Exception {
+    public void addMember(String username, String password, String phone, String role) throws Exception {
         if (!List.of("merchant", "publisher", "user").contains(role)) {
             throw new IllegalArgumentException("角色错误");
         }
-        dao.insertMember(username, hashPassword(password), role);
+        createAccount(username, password, phone, role);
     }
 
-    public void submitAd(String owner, String title, String category, String product,
+    private void createAccount(String username, String password, String phone, String role) throws Exception {
+        username = username.strip();
+        if (username.length() < 3 || username.length() > 60 || username.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("账号长度须为 3–60 个字符");
+        }
+        if (password.length() < 6 || password.length() > 128) {
+            throw new IllegalArgumentException("密码长度须为 6–128 个字符");
+        }
+        String canonicalPhone = normalizePhone(phone);
+        byte[] salt = new byte[16];
+        RANDOM.nextBytes(salt);
+        String hash = HexFormat.of().formatHex(salt) + ":" + hashPassword(password, salt);
+        try {
+            dao.insertMember(canonicalPhone, username, hash, role);
+        } catch (SQLIntegrityConstraintViolationException duplicate) {
+            if (duplicate.getErrorCode() != 1062) throw duplicate;
+            throw new IllegalArgumentException("该手机号或账号已在本站注册");
+        }
+    }
+
+    public static String normalizePhone(String phone) {
+        String value = phone.strip();
+        if (value.startsWith("+86")) value = value.substring(3).strip();
+        if (!value.matches("1[3-9][0-9]{9}")) {
+            throw new IllegalArgumentException("请输入有效的 11 位中国大陆手机号");
+        }
+        return value;
+    }
+
+    public static String phoneIdentity(String phone, String key) throws Exception {
+        if (key == null || key.isBlank()) throw new IllegalStateException("广告身份服务未配置");
+        Mac hmac = Mac.getInstance("HmacSHA256");
+        hmac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return "p:" + HexFormat.of().formatHex(
+                hmac.doFinal(("ads-phone:" + normalizePhone(phone)).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    public void submitAd(String phone, String title, String category, String product,
                          String landing, String budgetValue) throws Exception {
-        if (dao.findMerchant(owner).isEmpty()) throw new SecurityException("仅商家可提交");
+        var merchants = dao.findMerchantByPhone(phone);
+        if (merchants.isEmpty()) throw new SecurityException("请使用与平台商家账号绑定的手机号提交");
+        String owner = merchants.get(0).get("username").toString();
         int budget = Integer.parseInt(budgetValue);
         if (budget < 11) throw new IllegalArgumentException("预算至少11分");
         URI link = URI.create(landing);
@@ -136,10 +177,22 @@ public final class SiteService implements AutoCloseable {
         return dao.stats(username, role);
     }
 
-    private static String hashPassword(String password) throws Exception {
-        var spec = new PBEKeySpec(password.toCharArray(),
-                "classroom-demo-salt".getBytes(StandardCharsets.UTF_8), 120000, 256);
-        var key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec);
-        return HexFormat.of().formatHex(key.getEncoded());
+    private static boolean verifyPassword(String password, String stored) throws Exception {
+        int separator = stored.indexOf(':');
+        byte[] salt = separator < 0 ? LEGACY_SALT : HexFormat.of().parseHex(stored.substring(0, separator));
+        String expected = separator < 0 ? stored : stored.substring(separator + 1);
+        String actual = hashPassword(password, salt);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
     }
+
+    private static String hashPassword(String password, byte[] salt) throws Exception {
+        var spec = new PBEKeySpec(password.toCharArray(), salt, 120000, 256);
+        try {
+            var key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec);
+            return HexFormat.of().formatHex(key.getEncoded());
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
 }

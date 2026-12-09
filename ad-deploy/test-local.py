@@ -3,6 +3,7 @@ The HTTP client stores server cookies; this does not test browser cookie policy.
 """
 import urllib.request as u, urllib.parse as p, urllib.error, json, http.cookies, uuid
 import os
+from secrets import randbelow
 from concurrent.futures import ThreadPoolExecutor
 BASE_PORT=int(os.environ.get('AD_TEST_BASE_PORT','19100'))
 BASE={s:f'http://127.0.0.1:{BASE_PORT+i}' for i,s in enumerate(['shop','platform','news','feed'])}
@@ -20,11 +21,12 @@ class Client:
    for k,v in c.items():self.cookies[k]=v.value
   body=r.read().decode();assert r.status==expect,(site,path,r.status,body)
   return json.loads(body) if body.startswith(('{','[')) else body
- def login(self,name,site='platform'):
-  self.call('platform','config');self.call('platform','login',{'username':name,'password':'demo123'})
-  if site!='platform':
-   self.call(site,'config');link=self.call('platform','authorize?'+p.urlencode({'target':BASE[site]}))['url'];self.call(site,'callback?'+p.urlsplit(link).query,expect=302)
-   assert self.call(site,'config')['user']==name
+ def login(self,name,site='platform',password='demo123'):
+  self.call(site,'login',{'username':name,'password':password})
+  cfg=self.call(site,'config')
+  assert cfg['user']==name and 'phone' not in cfg,cfg
+ def register(self,site,name,phone,password,expect=200,**extra):
+  return self.call(site,'register',{'username':name,'password':password,'phone':phone,**extra},expect)
 checks=[]
 def check(name,fn):
  fn();checks.append(name);print('PASS',name,flush=True)
@@ -44,19 +46,53 @@ def match():
  anon.call('platform','browse',{'product':2,'category':'运动'})
  assert str(anon.call('platform','ad?site=news')['product'])=='2'
 check('anonymous browse -> two media -> interest change',match)
+def test_number():
+ return f'199{randbelow(100_000_000):08d}'
 def authflow():
- user.login('user1','shop');user.login('user1','news');user.login('user1','feed')
- user.cookies.pop('AD_PLATFORM',None);user.cookies.pop('visitor',None)
+ person_phone=test_number()
+ token=uuid.uuid4().hex[:8]
+ accounts={s:(s+'-'+token,'password-'+s) for s in BASE}
+ for site,(name,password) in accounts.items():
+  user.register(site,name,('+86 ' if site=='news' else '')+person_phone,password)
+  assert user.call(site,'config')['user']==''
+ user.login(accounts['shop'][0],'shop',accounts['shop'][1])
+ for site in ['platform','news','feed']:
+  assert user.call(site,'config')['user']=='',site
+ user.call('news','login',{'username':accounts['shop'][0],'password':accounts['shop'][1]},403)
  user.call('shop','relay',{'action':'browse','product':3,'category':'食品'})
- for s in ['news','feed']:assert str(user.call(s,'relay',{'action':'ad','site':s})['product'])=='3'
-check('one-time login exchange; local sessions work without platform cookie',authflow)
+ for site in ['platform','news','feed']:
+  name,password=accounts[site]
+  user.login(name,site,password)
+ ad=user.call('platform','ad?site=news')
+ assert str(ad['product'])=='3' and ad['reason']=='最近浏览商品',ad
+ user.cookies.pop('AD_PLATFORM',None)
+ for site in ['news','feed']:
+  ad=user.call(site,'relay',{'action':'ad','site':site})
+  assert str(ad['product'])=='3' and ad['reason']=='最近浏览商品',ad
+ assert all(person_phone not in profile['who'] for profile in admin.call('platform','profiles'))
+check('four independent registrations and logins; different usernames and same phone match across sites',authflow)
+def registration_rules():
+ client=Client()
+ phone=test_number()
+ token=uuid.uuid4().hex[:8]
+ for site in BASE:
+  name='registration-'+token
+  client.call(site,'register',{'username':name,'password':'password123'},400)
+  client.register(site,name,'12345','password123',400)
+  client.register(site,name,phone,'password123',role='admin')
+  client.register(site,name+'-other','+86 '+phone,'password123',400)
+  client.register(site,name,test_number(),'password123',400)
+  client.login(name,site,'password123')
+  assert client.call(site,'config')['role']=='user'
+ client.call('platform','members',expect=403)
+check('phone required, normalized and unique per site; username unique; registration cannot grant admin',registration_rules)
 def billing():
  ad=anon.call('platform','ad?site=news');params={'id':ad['delivery'],'type':'view'}
  anon.call('platform','event',params);anon.call('platform','event',params)
  params['type']='click';anon.call('platform','event',params);before=admin.call('platform','stats');anon.call('platform','event',params);assert before==admin.call('platform','stats')
 check('exposure and click deduplication',billing)
 def submit():
- merchant.login('merchant','shop');title='联调测试-'+uuid.uuid4().hex[:8]
+ merchant.login('merchant','shop');merchant.login('merchant','platform');title='联调测试-'+uuid.uuid4().hex[:8]
  merchant.call('shop','relay',{'action':'submit','title':title,'category':'测试','product':'999','landing':BASE['shop']+'/?product=1','budget':11})
  ads=merchant.call('platform','ads');ad=next(x for x in ads if x['title']==title);aid=ad['id']
  anon.call('platform','browse',{'product':'999','category':'测试'});assert anon.call('platform','ad?site=news')['id']!=aid
@@ -75,27 +111,39 @@ def slots():
 check('publisher isolation and slot enable/disable',slots)
 def account_isolation():
  a,b=Client(),Client()
- a.login('user1','shop');a.login('user1','news')
- b.login('user2','shop');b.login('user2','feed')
+ name='same-name-'+uuid.uuid4().hex[:8]
+ a.register('shop',name,test_number(),'password-shop')
+ b.register('news',name,test_number(),'password-news')
+ a.login(name,'shop','password-shop')
+ b.login(name,'news','password-news')
  a.call('shop','relay',{'action':'browse','product':1,'category':'数码'})
- b.call('shop','relay',{'action':'browse','product':2,'category':'运动'})
- assert str(a.call('news','relay',{'action':'ad','site':'news'})['product'])=='1'
- assert str(b.call('feed','relay',{'action':'ad','site':'feed'})['product'])=='2'
- # Platform still knows user1, but the media explicitly switched to anonymous.
+ assert b.call('news','relay',{'action':'ad','site':'news'})['reason']=='通用广告'
+ a.login('news-user1','news');a.login('feed-user1','feed')
  a.call('news','logout',{})
  assert a.call('news','config')['user']==''
+ assert a.call('shop','config')['user']==name
+ assert a.call('feed','config')['user']=='feed-user1'
  a.call('news','relay',{'action':'ad','site':'news'},403)
- guest=a.call('platform','ad?site=news&anonymous=1')
- assert guest['reason']=='通用广告',guest
-check('account separation and anonymous identity after local logout',account_isolation)
-def code_replay():
- c=Client();c.login('user2');c.call('news','config')
- link=c.call('platform','authorize?'+p.urlencode({'target':BASE['news']}))['url']
- callback='callback?'+p.urlsplit(link).query
- c.call('news',callback,expect=302)
- c.call('news',callback,expect=403)
- c.call('platform','authorize?target=http%3A%2F%2Fexample.invalid',expect=403)
-check('login code replay and unregistered callback rejected',code_replay)
+ assert a.call('platform','ad?site=news&anonymous=1')['reason']=='通用广告'
+check('same username with different phones stays isolated; logout affects only the current site',account_isolation)
+def trusted_identity():
+ client=Client()
+ token=uuid.uuid4().hex[:8]
+ own_phone,other_phone=test_number(),test_number()
+ client.register('shop','buyer-'+token,own_phone,'password-shop')
+ client.register('news','reader-'+token,own_phone,'password-news')
+ client.register('news','other-'+token,other_phone,'password-news')
+ client.login('buyer-'+token,'shop','password-shop')
+ client.call('shop','relay',{'action':'browse','product':1,'category':'数码','phone':other_phone})
+ client.login('reader-'+token,'news','password-news')
+ ad=client.call('news','relay',{'action':'ad','site':'news'})
+ assert str(ad['product'])=='1' and ad['reason']=='最近浏览商品'
+ client.login('other-'+token,'news','password-news')
+ assert client.call('news','relay',{'action':'ad','site':'news'})['reason']=='通用广告'
+ client.call('shop','relay',{'action':'submit'},403)
+ client.call('platform','authorize?target='+p.quote(BASE['news']),expect=403)
+ client.call('news','callback?code=unused',expect=403)
+check('relayed identity comes from the local session; old login exchange is disabled',trusted_identity)
 def concurrent_billing():
  c=Client();c.login('merchant');tag=uuid.uuid4().hex[:12]
  c.call('platform','submit',{'title':'Concurrent-'+tag,'category':tag,'product':tag,'landing':BASE['shop']+'/?product=1','budget':11})

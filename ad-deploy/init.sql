@@ -2,6 +2,17 @@ CREATE DATABASE IF NOT EXISTS shop CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'shop'@'%' IDENTIFIED BY 'demo-local-password';
 GRANT ALL ON shop.* TO 'shop'@'%';
 USE shop;
+CREATE TABLE shop.users(
+ phone VARCHAR(11) CHARACTER SET ascii PRIMARY KEY,
+ username VARCHAR(60) NOT NULL UNIQUE,
+ password_hash VARCHAR(97) NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ enabled INT NOT NULL DEFAULT 1
+);
+INSERT INTO shop.users(phone,username,password_hash,role) VALUES
+ ('19000000002','merchant','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','merchant'),
+ ('19000000005','user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
+ ('19000000006','user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
 CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1);
 INSERT INTO content(title,category,body) VALUES('轻巧无线耳机','数码','课堂演示内容，点击了解详情。');
 INSERT INTO content(title,category,body) VALUES('轻跑运动鞋','运动','课堂演示内容，点击了解详情。');
@@ -10,25 +21,42 @@ CREATE DATABASE IF NOT EXISTS platform CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'platform'@'%' IDENTIFIED BY 'demo-local-password';
 GRANT ALL ON platform.* TO 'platform'@'%';
 USE platform;
+CREATE TABLE platform.users(
+ phone VARCHAR(11) CHARACTER SET ascii PRIMARY KEY,
+ username VARCHAR(60) NOT NULL UNIQUE,
+ password_hash VARCHAR(97) NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ enabled INT NOT NULL DEFAULT 1
+);
+INSERT INTO platform.users(phone,username,password_hash,role) VALUES
+ ('19000000001','admin','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','admin'),
+ ('19000000002','merchant','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','merchant'),
+ ('19000000003','news','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher'),
+ ('19000000004','feed','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher'),
+ ('19000000005','user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
+ ('19000000006','user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
 CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1);
 INSERT INTO content(title,category,body) VALUES('数码生活新发现','数码','课堂演示内容，点击了解详情。');
 INSERT INTO content(title,category,body) VALUES('运动生活新发现','运动','课堂演示内容，点击了解详情。');
 INSERT INTO content(title,category,body) VALUES('食品生活新发现','食品','课堂演示内容，点击了解详情。');
-CREATE TABLE users(username VARCHAR(60) PRIMARY KEY,password_hash CHAR(64),role VARCHAR(20),enabled INT DEFAULT 1);
-CREATE TABLE codes(code VARCHAR(40) PRIMARY KEY,username VARCHAR(60),role VARCHAR(20),target VARCHAR(255),created TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE events(id BIGINT AUTO_INCREMENT PRIMARY KEY,who VARCHAR(100),product VARCHAR(50),category VARCHAR(30));
 CREATE TABLE ads(id INT AUTO_INCREMENT PRIMARY KEY,owner VARCHAR(60),title VARCHAR(200),category VARCHAR(30),product VARCHAR(50),landing VARCHAR(500),budget INT,spent INT DEFAULT 0,approved INT DEFAULT 0,active INT DEFAULT 1,reason VARCHAR(500),starts TIMESTAMP DEFAULT CURRENT_TIMESTAMP,ends TIMESTAMP DEFAULT '2030-12-31 00:00:00');
 CREATE TABLE deliveries(id VARCHAR(40) PRIMARY KEY,ad_id INT,site VARCHAR(40),who VARCHAR(100),reason VARCHAR(80),seen INT DEFAULT 0,clicked INT DEFAULT 0,charge INT DEFAULT 0,FOREIGN KEY(ad_id) REFERENCES ads(id));
-INSERT INTO users VALUES('admin','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','admin',1);
-INSERT INTO users VALUES('merchant','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','merchant',1);
-INSERT INTO users VALUES('news','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher',1);
-INSERT INTO users VALUES('feed','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher',1);
-INSERT INTO users VALUES('user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user',1);
-INSERT INTO users VALUES('user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user',1);
 CREATE DATABASE IF NOT EXISTS news CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'news'@'%' IDENTIFIED BY 'demo-local-password';
 GRANT ALL ON news.* TO 'news'@'%';
 USE news;
+CREATE TABLE news.users(
+ phone VARCHAR(11) CHARACTER SET ascii PRIMARY KEY,
+ username VARCHAR(60) NOT NULL UNIQUE,
+ password_hash VARCHAR(97) NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ enabled INT NOT NULL DEFAULT 1
+);
+INSERT INTO news.users(phone,username,password_hash,role) VALUES
+ ('19000000003','news','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher'),
+ ('19000000005','news-user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
+ ('19000000006','news-user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
 CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1);
 INSERT INTO content(title,category,body) VALUES('数码生活新发现','数码','课堂演示内容，点击了解详情。');
 INSERT INTO content(title,category,body) VALUES('运动生活新发现','运动','课堂演示内容，点击了解详情。');
@@ -37,6 +65,17 @@ CREATE DATABASE IF NOT EXISTS feed CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'feed'@'%' IDENTIFIED BY 'demo-local-password';
 GRANT ALL ON feed.* TO 'feed'@'%';
 USE feed;
+CREATE TABLE feed.users(
+ phone VARCHAR(11) CHARACTER SET ascii PRIMARY KEY,
+ username VARCHAR(60) NOT NULL UNIQUE,
+ password_hash VARCHAR(97) NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ enabled INT NOT NULL DEFAULT 1
+);
+INSERT INTO feed.users(phone,username,password_hash,role) VALUES
+ ('19000000004','feed','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','publisher'),
+ ('19000000005','feed-user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
+ ('19000000006','feed-user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
 CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1);
 INSERT INTO content(title,category,body) VALUES('数码生活新发现','数码','课堂演示内容，点击了解详情。');
 INSERT INTO content(title,category,body) VALUES('运动生活新发现','运动','课堂演示内容，点击了解详情。');

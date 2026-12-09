@@ -22,7 +22,7 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
   document.querySelectorAll('[data-slot]').forEach(button=>button.onclick=()=>{const row=rows.find(x=>x.id==button.dataset.slot);form('设置广告位',[{name:'name',label:'广告位名称',value:row.name},{name:'active',label:'状态',value:row.active,options:[{value:1,label:'启用'},{value:0,label:'停用'}]}],async data=>{await api('slot-save',{...data,site:row.site});await load();});});
  }else if(tab==='members'){
   const rows=await api('members');$('workspace').innerHTML='<div class="toolbar"><button id="add-member" class="primary">新增会员</button></div>'+panel('平台成员',table(['账户','角色','状态','操作'],rows.map(row=>`<tr><td>${esc(row.username)}</td><td>${esc({admin:'管理员',merchant:'广告主',publisher:'媒体方',user:'普通用户'}[row.role]||row.role)}</td><td><span class="badge ${row.enabled?'good':''}">${row.enabled?'正常':'已禁用'}</span></td><td>${row.role==='admin'?'—':`<button data-member="${esc(row.username)}" data-enabled="${row.enabled?0:1}">${row.enabled?'禁用':'启用'}</button>`}</td></tr>`)));
-  $('add-member').onclick=()=>form('新增会员',[{name:'username',label:'账户'},{name:'password',label:'初始密码',type:'password'},{name:'role',label:'角色',options:[{value:'merchant',label:'广告主'},{value:'publisher',label:'媒体方'},{value:'user',label:'普通用户'}]}],async data=>{await api('member-add',data);await load();});
+  $('add-member').onclick=()=>form('新增会员',[{name:'username',label:'账户'},{name:'password',label:'初始密码',type:'password'},{name:'phone',label:'手机号',type:'tel'},{name:'role',label:'角色',options:[{value:'merchant',label:'广告主'},{value:'publisher',label:'媒体方'},{value:'user',label:'普通用户'}]}],async data=>{await api('member-add',data);await load();});
   document.querySelectorAll('[data-member]').forEach(button=>button.onclick=run(async()=>{await api('member-toggle',{username:button.dataset.member,enabled:button.dataset.enabled});await load();}));
  }else if(tab==='profiles'){
   const rows=await api('profiles');$('workspace').innerHTML=panel('浏览兴趣记录',table(['用户标识','兴趣分类','累计浏览次数','操作'],rows.map(row=>`<tr><td>${esc(row.who)}</td><td>${esc(row.category)}</td><td>${row.views}</td><td><button data-profile="${esc(row.who)}">清空档案</button></td></tr>`)));
@@ -42,11 +42,18 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
 function adsTable(rows){return table(['广告名称','分类','状态','预算','已花费','审核说明','操作'],rows.map(row=>{const [label,color]=status(row);return `<tr><td>${esc(row.title)}</td><td>${esc(row.category)}</td><td><span class="badge ${color}">${label}</span></td><td>${money(row.budget)}</td><td>${money(row.spent)}</td><td>${esc(row.reason||'—')}</td><td>${cfg.role==='admin'?`<button data-review="${row.id}">审核</button>`:''}${row.approved===1?`<button data-toggle="${row.id}" data-active="${row.active?0:1}">${row.active?'暂停':'恢复'}</button>`:''}${cfg.role==='merchant'?`<button data-edit-ad="${row.id}">修改</button>`:''}</td></tr>`; }));}
 function statsTable(){return table(['广告','媒体网站','曝光量','点击量','点击率','结算金额'],stats.map(row=>`<tr><td>${esc(row.title)}</td><td>${esc(siteName(row.site))}</td><td>${row.impressions}</td><td>${row.clicks}</td><td>${Number(row.impressions)?(row.clicks/row.impressions*100).toFixed(2):'0.00'}%</td><td>${money(row.cents)}</td></tr>`));}
 async function start(){
- cfg=await Site.init();const target=new URLSearchParams(location.search).get('target');
- const go=async()=>{const result=await api('authorize?target='+encodeURIComponent(target));location.href=result.url;};
- $('login-form').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{await api('login',{username:$('username').value,password:$('password').value});if(target)await go();else location.reload();}catch(error){$('login-error').textContent=error.message;}finally{button.disabled=false;}};
- if(cfg.user&&target){$('continue').hidden=false;$('continue').onclick=run(go);$('login-identity').textContent='当前账户：'+cfg.user;}
- if(cfg.user&&!target&&['admin','merchant','publisher'].includes(cfg.role)){$('login-screen').hidden=true;$('dashboard').hidden=false;await load();$('refresh').onclick=run(()=>load());}
- else if(cfg.user&&!target)$('login-identity').textContent='你已登录，可返回原网站继续浏览。';
+ cfg=await Site.init();
+ $('login-form').onsubmit=async e=>{
+  e.preventDefault();const button=e.submitter;button.disabled=true;
+  try{await api('login',{username:$('username').value,password:$('password').value});location.reload();}
+  catch(error){$('login-error').textContent=error.message;}finally{button.disabled=false;}
+ };
+ if(cfg.user&&['admin','merchant','publisher'].includes(cfg.role)){
+  $('login-screen').hidden=true;$('dashboard').hidden=false;await load();$('refresh').onclick=run(()=>load());
+ }else if(cfg.user){
+  $('login-form').hidden=true;$('personal-logout').hidden=false;
+  $('login-identity').textContent='已登录本站：'+cfg.user;
+  $('personal-logout').onclick=run(async()=>{await api('logout',{});location.reload();});
+ }
 }
 start().catch(e=>toast(e.message));

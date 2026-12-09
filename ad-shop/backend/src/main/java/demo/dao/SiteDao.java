@@ -51,24 +51,9 @@ public final class SiteDao implements AutoCloseable {
                 "INSERT INTO content(title,category,body) VALUES(?,?,?)", title, category, body);
     }
 
-    public List<Map<String, Object>> findUser(String username, String hash) throws Exception {
+    public List<Map<String, Object>> findEnabledUser(String username) throws Exception {
         return Database.query(connection,
-                "SELECT * FROM users WHERE username=? AND password_hash=? AND enabled=1", username, hash);
-    }
-
-    public void insertCode(String code, String username, String role, String target) throws Exception {
-        Database.exec(connection,
-                "INSERT INTO codes(code,username,role,target) VALUES(?,?,?,?)", code, username, role, target);
-    }
-
-    public List<Map<String, Object>> lockCode(String code, String target) throws Exception {
-        return Database.query(connection,
-                "SELECT * FROM codes WHERE code=? AND target=? AND created>NOW()-INTERVAL 60 SECOND FOR UPDATE", code, target);
-    }
-
-    public void deleteCode(String code) throws Exception {
-        Database.exec(connection,
-                "DELETE FROM codes WHERE code=?", code);
+                "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
     }
 
     public void recordBrowse(String who, String product, String category) throws Exception {
@@ -86,9 +71,9 @@ public final class SiteDao implements AutoCloseable {
                 "SELECT * FROM ads WHERE owner=? OR ?='admin'", username, role);
     }
 
-    public List<Map<String, Object>> findMerchant(String username) throws Exception {
+    public List<Map<String, Object>> findMerchantByPhone(String phone) throws Exception {
         return Database.query(connection,
-                "SELECT username FROM users WHERE username=? AND role='merchant' AND enabled=1", username);
+                "SELECT username FROM users WHERE phone=? AND role='merchant' AND enabled=1", phone);
     }
 
     public void insertAd(String owner, String title, String category, String product, String landing, int budget) throws Exception {
@@ -121,9 +106,9 @@ public final class SiteDao implements AutoCloseable {
                 "INSERT INTO slots(site,name,active) VALUES(?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),active=VALUES(active)", site, name, active);
     }
 
-    public void insertMember(String username, String hash, String role) throws Exception {
+    public void insertMember(String phone, String username, String hash, String role) throws Exception {
         Database.exec(connection,
-                "INSERT INTO users(username,password_hash,role) VALUES(?,?,?)", username, hash, role);
+                "INSERT INTO users(phone,username,password_hash,role) VALUES(?,?,?,?)", phone, username, hash, role);
     }
 
     public List<Map<String, Object>> listProfiles() throws Exception {

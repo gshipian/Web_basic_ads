@@ -51,10 +51,22 @@ $ErrorActionPreference='Continue'
 for($i=0;$i -lt 30;$i++){& "$mysql\mysqladmin.exe" --no-defaults '--host=127.0.0.1' "--port=$DatabasePort" '--user=root' '--connect-timeout=2' ping 2>$null | Out-Null;if($LASTEXITCODE -eq 0){break};Start-Sleep -Milliseconds 500}
 $ErrorActionPreference='Stop'
 if($LASTEXITCODE -ne 0){throw "Local MySQL is not reachable. Read $run\mysql-error.log"}
-if(!(Test-Path "$run\initialized")){
- $sql=[IO.File]::ReadAllText("$PSScriptRoot\init.sql")
+function Invoke-LocalSqlFile([string]$FileName){
+ $sql=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $FileName))
  $pi=[Diagnostics.ProcessStartInfo]::new("$mysql\mysql.exe","--no-defaults --default-character-set=utf8mb4 --host=127.0.0.1 --port=$DatabasePort --user=root");$pi.UseShellExecute=$false;$pi.RedirectStandardInput=$true;$pi.CreateNoWindow=$true
- $proc=[Diagnostics.Process]::Start($pi);$bytes=[Text.Encoding]::UTF8.GetBytes($sql);$proc.StandardInput.BaseStream.Write($bytes,0,$bytes.Length);$proc.StandardInput.Close();$proc.WaitForExit();if($proc.ExitCode -ne 0){throw 'SQL init failed'};Set-Content "$run\initialized" 'ok'
+ $proc=[Diagnostics.Process]::Start($pi);$bytes=[Text.Encoding]::UTF8.GetBytes($sql);$proc.StandardInput.BaseStream.Write($bytes,0,$bytes.Length);$proc.StandardInput.Close();$proc.WaitForExit()
+ if($proc.ExitCode -ne 0){throw "SQL failed: $FileName"}
+}
+try{
+ if(!(Test-Path "$run\initialized")){
+  Invoke-LocalSqlFile 'init.sql'
+  Set-Content "$run\initialized" 'ok'
+ }else{
+  Invoke-LocalSqlFile 'migrate-local-accounts.sql'
+ }
+}catch{
+ & "$mysql\mysqladmin.exe" --no-defaults --host=127.0.0.1 "--port=$DatabasePort" --user=root shutdown
+ throw
 }
 $gson='C:\Users\tester\.m2\repository\com\google\code\gson\gson\2.11.0\gson-2.11.0.jar'
 $jdbc='C:\Users\tester\.m2\repository\com\mysql\mysql-connector-j\9.7.0\mysql-connector-j-9.7.0.jar'

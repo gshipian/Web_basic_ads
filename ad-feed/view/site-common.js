@@ -43,6 +43,24 @@ window.Site = (() => {
       finally {button.disabled=false;}
     };
   }
+  function accountForm(registering) {
+    const fields = [
+      {name:'username',label:'本站账号'},
+      {name:'password',label:'密码',type:'password'}
+    ];
+    if (registering) fields.push({
+      name:'phone',label:'手机号（11 位；用于跨站广告匹配，暂不验证）',type:'tel'
+    });
+    form(registering ? '注册本站账号' : '登录本站', fields, async data => {
+      if (registering) {
+        await api('register', data);
+        await api('login', {username:data.username,password:data.password});
+      } else {
+        await api('login', data);
+      }
+      location.reload();
+    }, registering ? '注册并登录' : '登录');
+  }
   function thumbnail(category) { return '/assets/' + ({'数码':'digital','运动':'sport','食品':'food'}[category] || 'digital') + '.svg'; }
   const text = {
     '数码':'从轻巧的设计到舒适的使用体验，发现让日常生活更从容的数码好物。',
@@ -53,7 +71,13 @@ window.Site = (() => {
   async function init() {
     config = await api('config');
     if ($('identity')) $('identity').textContent = config.user || '欢迎来访';
-    if ($('login')) $('login').onclick = () => location.href = config.platform + '/?target=' + encodeURIComponent(location.origin);
+    for (const [id, registering] of [['login',false], ['register',true]]) {
+      const button = $(id);
+      if (button) {
+        button.hidden = Boolean(config.user);
+        button.onclick = () => accountForm(registering);
+      }
+    }
     if ($('logout')) { $('logout').hidden=!config.user; $('logout').onclick=run(async()=>{await api('logout',{});location.reload();}); }
     $('dialog-close').onclick=close;
     $('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))close();});
