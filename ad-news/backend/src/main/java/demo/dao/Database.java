@@ -1,4 +1,4 @@
-package demo.Dao;
+package demo.dao;
 import java.sql.*;import java.util.*;
 public class Database {
  public static Connection open() throws SQLException {return DriverManager.getConnection(System.getenv("DB_URL"),System.getenv("DB_USER"),System.getenv("DB_PASSWORD"));}

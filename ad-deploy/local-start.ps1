@@ -63,11 +63,14 @@ foreach($site in $names){
  $port=$BasePort+[Array]::IndexOf($names,$site);$base=Join-Path $run $site;$web=Join-Path $base 'webapps\ROOT'
  foreach($dir in @('conf','logs','temp','work','webapps\ROOT\WEB-INF\classes','webapps\ROOT\WEB-INF\lib')){New-Item -ItemType Directory -Force "$base\$dir" | Out-Null}
  Copy-Item "$TomcatHome\conf\*" "$base\conf" -Recurse -Force
- Copy-Item "$root\ad-$site\View\*" $web -Recurse -Force
+ Copy-Item "$root\ad-$site\view\*" $web -Recurse -Force
  Copy-Item $gson,$jdbc "$web\WEB-INF\lib" -Force
  $sources=@(Get-ChildItem "$root\ad-$site\backend\src\main\java" -Recurse -Filter '*.java' | ForEach-Object FullName)
  & "$jdk\bin\javac.exe" --release 17 -encoding UTF-8 -cp "$TomcatHome\lib\servlet-api.jar;$gson" -d "$web\WEB-INF\classes" @sources
  if($LASTEXITCODE -ne 0){throw "Compile failed: $site"}
+ # An older servlet class conflicts with the new servlet if this run directory is reused.
+ $legacyServlet=Join-Path $web 'WEB-INF\classes\demo\controler\Api.class'
+ if(Test-Path -LiteralPath $legacyServlet -PathType Leaf){Remove-Item -LiteralPath $legacyServlet}
  [IO.File]::WriteAllText("$base\conf\server.xml",'<Server port="-1"><Service name="local"><Connector port="'+$port+'" address="127.0.0.1" protocol="HTTP/1.1" URIEncoding="UTF-8"/><Engine name="local" defaultHost="localhost"><Host name="localhost" appBase="webapps" autoDeploy="true"/></Engine></Service></Server>')
  [IO.File]::WriteAllText("$base\conf\context.xml",'<Context sessionCookieName="AD_'+$site.ToUpper()+'"/>')
  $env:SITE=$site;$env:DB_URL="jdbc:mysql://127.0.0.1:${DatabasePort}/${site}?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8";$env:DB_USER=$site;$env:DB_PASSWORD='demo-local-password';$env:PLATFORM_URL="http://127.0.0.1:$($BasePort+1)";$env:PLATFORM_INTERNAL=$env:PLATFORM_URL;$env:PUBLIC_URL="http://127.0.0.1:$port";$env:SHOP_URL="http://127.0.0.1:$BasePort";$env:ALLOWED_ORIGINS=$origins;$env:INTERNAL_KEY='local-demo-only-secret'

@@ -1,0 +1,183 @@
+package demo.dao;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+
+/** SQL operations for the current site's database connection. */
+public final class SiteDao implements AutoCloseable {
+    private final Connection connection = Database.open();
+
+    public SiteDao() throws SQLException {}
+
+    @Override
+    public void close() throws SQLException { connection.close(); }
+
+    @FunctionalInterface
+    public interface Operation<T> { T run() throws Exception; }
+
+    public <T> T inTransaction(Operation<T> operation) throws Exception {
+        connection.setAutoCommit(false);
+        try {
+            T result = operation.run();
+            connection.commit();
+            return result;
+        } catch (Exception error) {
+            connection.rollback();
+            throw error;
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    public List<Map<String, Object>> listContent() throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM content ORDER BY id");
+    }
+
+    public void editContent(String id, String title, String category, String body, String active) throws Exception {
+        Database.exec(connection,
+                "UPDATE content SET title=?,category=?,body=?,active=? WHERE id=?", title, category, body, active, id);
+    }
+
+    public void deleteContent(String id) throws Exception {
+        Database.exec(connection,
+                "DELETE FROM content WHERE id=?", id);
+    }
+
+    public void addContent(String title, String category, String body) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO content(title,category,body) VALUES(?,?,?)", title, category, body);
+    }
+
+    public List<Map<String, Object>> findUser(String username, String hash) throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM users WHERE username=? AND password_hash=? AND enabled=1", username, hash);
+    }
+
+    public void insertCode(String code, String username, String role, String target) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO codes(code,username,role,target) VALUES(?,?,?,?)", code, username, role, target);
+    }
+
+    public List<Map<String, Object>> lockCode(String code, String target) throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM codes WHERE code=? AND target=? AND created>NOW()-INTERVAL 60 SECOND FOR UPDATE", code, target);
+    }
+
+    public void deleteCode(String code) throws Exception {
+        Database.exec(connection,
+                "DELETE FROM codes WHERE code=?", code);
+    }
+
+    public void recordBrowse(String who, String product, String category) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO events(who,product,category) VALUES(?,?,?)", who, product, category);
+    }
+
+    public List<Map<String, Object>> activeSlots(String site) throws Exception {
+        return Database.query(connection,
+                "SELECT id FROM slots WHERE site=? AND active=1", site);
+    }
+
+    public List<Map<String, Object>> listAds(String username, String role) throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM ads WHERE owner=? OR ?='admin'", username, role);
+    }
+
+    public List<Map<String, Object>> findMerchant(String username) throws Exception {
+        return Database.query(connection,
+                "SELECT username FROM users WHERE username=? AND role='merchant' AND enabled=1", username);
+    }
+
+    public void insertAd(String owner, String title, String category, String product, String landing, int budget) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO ads(owner,title,category,product,landing,budget) VALUES(?,?,?,?,?,?)", owner, title, category, product, landing, budget);
+    }
+
+    public void reviewAd(String id, String approved, String reason) throws Exception {
+        Database.exec(connection,
+                "UPDATE ads SET approved=?,reason=? WHERE id=?", approved, reason, id);
+    }
+
+    public void toggleAd(String id, String active, String username, String role) throws Exception {
+        Database.exec(connection,
+                "UPDATE ads SET active=? WHERE id=? AND (owner=? OR ?='admin')", active, id, username, role);
+    }
+
+    public void editAd(String id, String owner, String title, String category, String product, String landing, String starts, String ends) throws Exception {
+        Database.exec(connection,
+                "UPDATE ads SET title=?,category=?,product=?,landing=?,starts=?,ends=?,approved=0 WHERE id=? AND owner=?", title, category, product, landing, starts, ends, id, owner);
+    }
+
+    public List<Map<String, Object>> listSlots(String username, String role) throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM slots WHERE site=? OR ?='admin'", username, role);
+    }
+
+    public void saveSlot(String site, String name, String active) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO slots(site,name,active) VALUES(?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),active=VALUES(active)", site, name, active);
+    }
+
+    public void insertMember(String username, String hash, String role) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO users(username,password_hash,role) VALUES(?,?,?)", username, hash, role);
+    }
+
+    public List<Map<String, Object>> listProfiles() throws Exception {
+        return Database.query(connection,
+                "SELECT who,category,COUNT(*) views FROM events GROUP BY who,category");
+    }
+
+    public void clearProfile(String who) throws Exception {
+        Database.exec(connection,
+                "DELETE FROM events WHERE who=?", who);
+    }
+
+    public List<Map<String, Object>> listMembers() throws Exception {
+        return Database.query(connection,
+                "SELECT username,role,enabled FROM users");
+    }
+
+    public void toggleMember(String username, String enabled) throws Exception {
+        Database.exec(connection,
+                "UPDATE users SET enabled=? WHERE username=? AND role<>'admin'", enabled, username);
+    }
+
+    public List<Map<String, Object>> stats(String username, String role) throws Exception {
+        return Database.query(connection,
+                "SELECT a.title,d.site,SUM(d.seen) impressions,SUM(d.clicked) clicks,SUM(d.charge) cents FROM deliveries d JOIN ads a ON a.id=d.ad_id WHERE ?='admin' OR (?='merchant' AND a.owner=?) OR (?='publisher' AND d.site=?) GROUP BY a.title,d.site", role, role, username, role, username);
+    }
+
+    public List<Map<String, Object>> eligibleAds() throws Exception {
+        return Database.query(connection,
+                "SELECT * FROM ads WHERE owner IN (SELECT username FROM users WHERE enabled=1) AND approved=1 AND active=1 AND spent+11<=budget AND starts<=CURRENT_TIMESTAMP AND ends>CURRENT_TIMESTAMP ORDER BY id");
+    }
+
+    public List<Map<String, Object>> recentHistory(String who) throws Exception {
+        return Database.query(connection,
+                "SELECT product,category FROM events WHERE who=? ORDER BY id DESC LIMIT 20", who);
+    }
+
+    public void insertDelivery(String id, Object adId, String site, String who, String reason) throws Exception {
+        Database.exec(connection,
+                "INSERT INTO deliveries(id,ad_id,site,who,reason) VALUES(?,?,?,?,?)", id, adId, site, who, reason);
+    }
+
+    public List<Map<String, Object>> lockDelivery(String id) throws Exception {
+        return Database.query(connection,
+                "SELECT d.*,a.budget,a.spent FROM deliveries d JOIN ads a ON a.id=d.ad_id WHERE d.id=? FOR UPDATE", id);
+    }
+
+    public void addSpend(Object adId, int charge) throws Exception {
+        Database.exec(connection,
+                "UPDATE ads SET spent=spent+? WHERE id=?", charge, adId);
+    }
+
+    public void markDelivery(String id, boolean click, int charge) throws Exception {
+        String flag = click ? "clicked" : "seen";
+        Database.exec(connection, "UPDATE deliveries SET " + flag + "=1,charge=charge+? WHERE id=?", charge, id);
+    }
+}

@@ -1,6 +1,6 @@
 FROM caddy:2
-COPY ad-shop/View /srv/shop
-COPY ad-platform/View /srv/platform
-COPY ad-news/View /srv/news
-COPY ad-feed/View /srv/feed
+COPY ad-shop/view /srv/shop
+COPY ad-platform/view /srv/platform
+COPY ad-news/view /srv/news
+COPY ad-feed/view /srv/feed
 COPY ad-deploy/Caddyfile /etc/caddy/Caddyfile
