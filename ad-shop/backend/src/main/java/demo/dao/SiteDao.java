@@ -33,12 +33,25 @@ public final class SiteDao implements AutoCloseable {
 
     public List<Map<String, Object>> listContent() throws Exception {
         return Database.query(connection,
-                "SELECT * FROM content ORDER BY id");
+                "SELECT id,title,category,body,active,price_cents,image_jpeg IS NOT NULL AS has_image FROM content ORDER BY id");
     }
 
-    public void editContent(String id, String title, String category, String body, String active) throws Exception {
+    public byte[] findProductImage(String id) throws Exception {
+        try (var query = connection.prepareStatement("SELECT image_jpeg FROM content WHERE id=? AND active=1")) {
+            query.setString(1, id);
+            try (var rows = query.executeQuery()) {
+                return rows.next() ? rows.getBytes(1) : null;
+            }
+        }
+    }
+
+    public void editContent(String id, String title, String category, String body, String active,
+                            Integer priceCents, byte[] image, boolean removeImage) throws Exception {
         Database.exec(connection,
-                "UPDATE content SET title=?,category=?,body=?,active=? WHERE id=?", title, category, body, active, id);
+                """
+                UPDATE content SET title=?,category=?,body=?,active=?,price_cents=COALESCE(?,price_cents),
+                image_jpeg=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_jpeg) END WHERE id=?
+                """, title, category, body, active, priceCents, removeImage, image, id);
     }
 
     public void deleteContent(String id) throws Exception {
@@ -46,9 +59,10 @@ public final class SiteDao implements AutoCloseable {
                 "DELETE FROM content WHERE id=?", id);
     }
 
-    public void addContent(String title, String category, String body) throws Exception {
+    public void addContent(String title, String category, String body, Integer priceCents, byte[] image) throws Exception {
         Database.exec(connection,
-                "INSERT INTO content(title,category,body) VALUES(?,?,?)", title, category, body);
+                "INSERT INTO content(title,category,body,price_cents,image_jpeg) VALUES(?,?,?,?,?)",
+                title, category, body, priceCents, image);
     }
 
     public List<Map<String, Object>> findEnabledUser(String username) throws Exception {

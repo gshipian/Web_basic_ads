@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 225" role="img">
+  <title>通用分类配图</title>
+  <circle cx="160" cy="112" r="90" fill="#e9e6ef"/>
+  <path d="M105 87l55-29 55 29v67l-55 30-55-30z" fill="#f6f4fa" stroke="#9383a8" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M105 87l55 30 55-30m-55 30v67m-27-112 55 30" fill="none" stroke="#9383a8" stroke-width="3" stroke-linejoin="round"/>
+</svg>

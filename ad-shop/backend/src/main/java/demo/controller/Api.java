@@ -20,7 +20,7 @@ public class Api extends HttpServlet {
     private final String internalKey = System.getenv("INTERNAL_KEY");
 
     private static final Set<String> GET_PATHS = Set.of(
-            "/config", "/content", "/ad", "/ads",
+            "/config", "/content", "/product-image", "/ad", "/ads",
             "/stats", "/profiles", "/members", "/slots");
 
     @Override
@@ -49,6 +49,19 @@ public class Api extends HttpServlet {
             Object result = Map.of("ok", true);
             if (path.equals("/config")) {
                 result = Map.of("site", site, "platform", platform, "user", uid(q), "role", role(q));
+            } else if (path.equals("/product-image") && q.getMethod().equals("GET")) {
+                try (var service = new SiteService()) {
+                    var image = service.findProductImage(arg(q, "id"));
+                    if (image == null) {
+                        r.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                    } else {
+                        r.setContentType("image/jpeg");
+                        r.setHeader("X-Content-Type-Options", "nosniff");
+                        r.setHeader("Cache-Control", "no-store");
+                        r.getOutputStream().write(image);
+                    }
+                }
+                return;
             } else if (path.equals("/logout")) {
                 q.getSession().invalidate();
             } else if (!site.equals("platform") && path.equals("/relay")) {
@@ -83,7 +96,8 @@ public class Api extends HttpServlet {
             case "/content-edit":
                 requireContentEditor(q);
                 service.editContent(arg(q, "id"), arg(q, "title"), arg(q, "category"),
-                        arg(q, "body"), arg(q, "active"));
+                        arg(q, "body"), arg(q, "active"), arg(q, "price"), arg(q, "picture"),
+                        arg(q, "removeImage").equals("1"));
                 break;
             case "/content-delete":
                 requireContentEditor(q);
@@ -91,7 +105,8 @@ public class Api extends HttpServlet {
                 break;
             case "/content-save":
                 requireContentEditor(q);
-                service.addContent(arg(q, "title"), arg(q, "category"), arg(q, "body"));
+                service.addContent(arg(q, "title"), arg(q, "category"), arg(q, "body"),
+                        arg(q, "price"), arg(q, "picture"));
                 break;
             default:
                 if (!site.equals("platform")) throw new IllegalArgumentException("未知接口");

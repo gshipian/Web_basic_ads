@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 225" role="img">
+  <title>家居分类配图</title>
+  <circle cx="160" cy="112" r="91" fill="#e5eadb"/>
+  <path d="M155 144V62m0 59c-6-41-30-61-60-53 11 36 34 49 60 53zm0-8c7-32 26-49 53-46-5 32-26 50-53 46z" fill="#7d9c78" stroke="#557659" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M155 92c-18-21-19-37 0-53 16 14 16 34 0 53z" fill="#a7b391" stroke="#557659" stroke-width="3"/>
+  <path d="M114 144h82l-10 47h-62z" fill="#d9a783" stroke="#9d7559" stroke-width="3"/>
+  <rect x="110" y="135" width="90" height="14" rx="5" fill="#efd1a9" stroke="#9d7559" stroke-width="3"/>
+</svg>

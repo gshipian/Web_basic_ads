@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 225" role="img">
+  <title>服饰分类配图</title>
+  <circle cx="160" cy="111" r="91" fill="#f3dfd9"/>
+  <path d="M112 68l29-13q19 19 38 0l29 13 35 43-31 24-14-13v66h-76v-66l-14 13-31-24z" fill="#fdf7ed" stroke="#b36e65" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M141 55c4 25 34 25 38 0m-57 121h76" fill="none" stroke="#dc9c90" stroke-width="3"/>
+  <path d="M170 108h17v16q-8 8-17 0z" fill="#e1aa9b"/>
+  <path d="M99 114l14 10m108-10-14 10" stroke="#dc9c90" stroke-width="3" stroke-linecap="round"/>
+</svg>

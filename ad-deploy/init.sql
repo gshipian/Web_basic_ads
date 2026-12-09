@@ -13,10 +13,12 @@ INSERT INTO shop.users(phone,username,password_hash,role) VALUES
  ('19000000002','merchant','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','merchant'),
  ('19000000005','user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
  ('19000000006','user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
-CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1);
-INSERT INTO content(title,category,body) VALUES('轻巧无线耳机','数码','课堂演示内容，点击了解详情。');
-INSERT INTO content(title,category,body) VALUES('轻跑运动鞋','运动','课堂演示内容，点击了解详情。');
-INSERT INTO content(title,category,body) VALUES('每日坚果','食品','课堂演示内容，点击了解详情。');
+CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1,
+ price_cents INT NULL,image_jpeg MEDIUMBLOB NULL);
+INSERT INTO content(title,category,body,price_cents) VALUES
+ ('轻巧无线耳机','数码','课堂演示内容，点击了解详情。',19900),
+ ('轻跑运动鞋','运动','课堂演示内容，点击了解详情。',26900),
+ ('每日坚果','食品','课堂演示内容，点击了解详情。',3990);
 CREATE DATABASE IF NOT EXISTS platform CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'platform'@'%' IDENTIFIED BY 'demo-local-password';
 GRANT ALL ON platform.* TO 'platform'@'%';

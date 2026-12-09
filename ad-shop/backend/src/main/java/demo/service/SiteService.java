@@ -1,6 +1,9 @@
 package demo.service;
 
 import demo.dao.SiteDao;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
@@ -12,6 +15,8 @@ import javax.crypto.spec.SecretKeySpec;
 import java.util.*;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** Coordinates the current site's business operations for one request. */
 public final class SiteService implements AutoCloseable {
@@ -117,16 +122,56 @@ public final class SiteService implements AutoCloseable {
         return dao.listContent();
     }
 
-    public void editContent(String id, String title, String category, String body, String active) throws Exception {
-        dao.editContent(id, title, category, body, active);
+    public byte[] findProductImage(String id) throws Exception {
+        return dao.findProductImage(id);
+    }
+
+    public void editContent(String id, String title, String category, String body, String active,
+                            String price, String picture, boolean removeImage) throws Exception {
+        byte[] image = productImage(picture);
+        dao.editContent(id, title, category, body, active, priceCents(price), image, removeImage && image == null);
     }
 
     public void deleteContent(String id) throws Exception {
         dao.deleteContent(id);
     }
 
-    public void addContent(String title, String category, String body) throws Exception {
-        dao.addContent(title, category, body);
+    public void addContent(String title, String category, String body, String price, String picture) throws Exception {
+        dao.addContent(title, category, body, priceCents(price), productImage(picture));
+    }
+
+    static Integer priceCents(String price) {
+        if (price.isBlank()) return null;
+        if (!price.matches("[0-9]{1,7}(\\.[0-9]{1,2})?")) {
+            throw new IllegalArgumentException("商品价格须为 0 至 9,999,999.99 元，最多两位小数");
+        }
+        return new BigDecimal(price).movePointRight(2).intValueExact();
+    }
+
+    static byte[] productImage(String picture) throws IOException {
+        if (picture.isEmpty()) return null;
+        final int maxBytes = 1024 * 1024;
+        if (picture.length() > (maxBytes * 4 + 2) / 3) {
+            throw new IllegalArgumentException("处理后的商品图片不能超过 1 MB");
+        }
+        byte[] bytes = Base64.getUrlDecoder().decode(picture);
+        try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            var readers = ImageIO.getImageReaders(stream);
+            if (readers.hasNext()) {
+                var reader = readers.next();
+                try {
+                    reader.setInput(stream);
+                    if (reader.getFormatName().equalsIgnoreCase("JPEG")
+                            && reader.getWidth(0) <= 1200 && reader.getHeight(0) <= 1200
+                            && reader.read(0) != null) return bytes;
+                } finally {
+                    reader.dispose();
+                }
+            }
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("无法读取商品图片，请重新选择", invalid);
+        }
+        throw new IllegalArgumentException("商品图片格式或尺寸无效");
     }
 
     public void recordBrowse(String who, String product, String category) throws Exception {

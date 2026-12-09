@@ -48,7 +48,8 @@ public class Api extends HttpServlet {
             }
             Object result = Map.of("ok", true);
             if (path.equals("/config")) {
-                result = Map.of("site", site, "platform", platform, "user", uid(q), "role", role(q));
+                result = Map.of("site", site, "platform", platform, "shop", Objects.toString(System.getenv("SHOP_URL"), ""),
+                        "user", uid(q), "role", role(q));
             } else if (path.equals("/logout")) {
                 q.getSession().invalidate();
             } else if (!site.equals("platform") && path.equals("/relay")) {
