@@ -1,0 +1,26 @@
+{
+  "tested_at_utc": "2026-12-08T08:14:56.720622+00:00",
+  "anonymous": {
+    "simultaneous_workers": 20,
+    "completed_visitors": 20,
+    "requests": 320,
+    "duration_seconds": 0.419,
+    "errors": 0,
+    "request_latency_ms": {
+      "median": 9.15,
+      "p95": 71.79
+    }
+  },
+  "authenticated": {
+    "simultaneous_workers": 10,
+    "completed_visitors": 10,
+    "requests": 300,
+    "duration_seconds": 0.517,
+    "errors": 0,
+    "request_latency_ms": {
+      "median": 12.58,
+      "p95": 31.84
+    }
+  },
+  "scope": "Local HTTP, independent cookie stores, two media, interest assertions and duplicate events. Not maximum capacity or browser third-party-cookie validation."
+}

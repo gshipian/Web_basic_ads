@@ -1,0 +1,36 @@
+{$SHOP_DOMAIN} {
+ handle /api/* {
+  reverse_proxy shop:8080
+ }
+ handle {
+  root * /srv/shop
+  file_server
+ }
+}
+{$PLATFORM_DOMAIN} {
+ handle /api/* {
+  reverse_proxy platform:8080
+ }
+ handle {
+  root * /srv/platform
+  file_server
+ }
+}
+{$NEWS_DOMAIN} {
+ handle /api/* {
+  reverse_proxy news:8080
+ }
+ handle {
+  root * /srv/news
+  file_server
+ }
+}
+{$FEED_DOMAIN} {
+ handle /api/* {
+  reverse_proxy feed:8080
+ }
+ handle {
+  root * /srv/feed
+  file_server
+ }
+}

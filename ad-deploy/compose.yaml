@@ -1,0 +1,92 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: classroom-root-only
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      retries: 40
+  shop:
+    build: ../ad-shop
+    image: classroom-ad-shop:1
+    environment:
+      SITE: shop
+      DB_URL: jdbc:mysql://db:3306/shop?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8
+      DB_USER: shop
+      DB_PASSWORD: demo-local-password
+      PLATFORM_URL: https://${PLATFORM_DOMAIN}
+      SHOP_URL: https://${SHOP_DOMAIN}
+      PLATFORM_INTERNAL: http://platform:8080
+      PUBLIC_URL: https://${SHOP_DOMAIN}
+      ALLOWED_ORIGINS: https://${SHOP_DOMAIN},https://${PLATFORM_DOMAIN},https://${NEWS_DOMAIN},https://${FEED_DOMAIN}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+  platform:
+    build: ../ad-platform
+    image: classroom-ad-platform:1
+    environment:
+      SITE: platform
+      DB_URL: jdbc:mysql://db:3306/platform?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8
+      DB_USER: platform
+      DB_PASSWORD: demo-local-password
+      PLATFORM_URL: https://${PLATFORM_DOMAIN}
+      SHOP_URL: https://${SHOP_DOMAIN}
+      PLATFORM_INTERNAL: http://platform:8080
+      PUBLIC_URL: https://${PLATFORM_DOMAIN}
+      ALLOWED_ORIGINS: https://${SHOP_DOMAIN},https://${PLATFORM_DOMAIN},https://${NEWS_DOMAIN},https://${FEED_DOMAIN}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+  news:
+    build: ../ad-news
+    image: classroom-ad-news:1
+    environment:
+      SITE: news
+      DB_URL: jdbc:mysql://db:3306/news?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8
+      DB_USER: news
+      DB_PASSWORD: demo-local-password
+      PLATFORM_URL: https://${PLATFORM_DOMAIN}
+      SHOP_URL: https://${SHOP_DOMAIN}
+      PLATFORM_INTERNAL: http://platform:8080
+      PUBLIC_URL: https://${NEWS_DOMAIN}
+      ALLOWED_ORIGINS: https://${SHOP_DOMAIN},https://${PLATFORM_DOMAIN},https://${NEWS_DOMAIN},https://${FEED_DOMAIN}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+  feed:
+    build: ../ad-feed
+    image: classroom-ad-feed:1
+    environment:
+      SITE: feed
+      DB_URL: jdbc:mysql://db:3306/feed?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8
+      DB_USER: feed
+      DB_PASSWORD: demo-local-password
+      PLATFORM_URL: https://${PLATFORM_DOMAIN}
+      SHOP_URL: https://${SHOP_DOMAIN}
+      PLATFORM_INTERNAL: http://platform:8080
+      PUBLIC_URL: https://${FEED_DOMAIN}
+      ALLOWED_ORIGINS: https://${SHOP_DOMAIN},https://${PLATFORM_DOMAIN},https://${NEWS_DOMAIN},https://${FEED_DOMAIN}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+  gateway:
+    build:
+      context: ..
+      dockerfile: ad-deploy/Dockerfile.gateway
+    image: classroom-ad-gateway:1
+    ports: ["80:80", "443:443"]
+    env_file: .env
+    volumes:
+      - certificates:/data
+volumes:
+  db-data:
+  certificates:
