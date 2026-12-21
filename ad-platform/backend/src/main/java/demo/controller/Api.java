@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -22,6 +23,7 @@ public class Api extends HttpServlet {
     private final String site = System.getenv("SITE");
     private final String platform = System.getenv("PLATFORM_URL");
     private final String internalKey = System.getenv("INTERNAL_KEY");
+    private final String identityKey = Objects.toString(System.getenv("AD_IDENTITY_KEY"), internalKey);
     private final String publicUrl = System.getenv("PUBLIC_URL");
     private final Set<String> origins = new HashSet<>(Arrays.asList(
             Objects.toString(System.getenv("ALLOWED_ORIGINS"), "").split(",")));
@@ -91,6 +93,10 @@ public class Api extends HttpServlet {
             }
 
             if (resource == Resource.SESSION && "GET".equals(method)) {
+                requireSameSite(q);
+                if (!uid(q).isEmpty()) {
+                    try (var data = new SiteService()) { refreshSession(q, data); }
+                }
                 json(r, 200, session(q));
                 return;
             }
@@ -104,6 +110,7 @@ public class Api extends HttpServlet {
 
             JsonObject body = "GET".equals(method) || "DELETE".equals(method) ? new JsonObject() : input(q);
             try (var data = new SiteService()) {
+                refreshSession(q, data);
                 dispatchLocal(resource, q, r, path, method, body, data);
             }
         } catch (ApiError error) {
@@ -134,8 +141,9 @@ public class Api extends HttpServlet {
             case SESSION -> {
                 requireSameSite(q);
                 var account = data.login(required(body, "username"), required(body, "password"));
+                var previous = q.getSession(false);
+                if (previous != null) previous.invalidate();
                 var current = q.getSession();
-                q.changeSessionId();
                 current.setAttribute("uid", account.get("username"));
                 current.setAttribute("role", account.get("role"));
                 current.setAttribute("phone", account.get("phone"));
@@ -147,27 +155,14 @@ public class Api extends HttpServlet {
                 json(r, 201, Map.of("ok", true));
             }
             case CATALOG -> {
-                if ("GET".equals(method)) {
-                    json(r, 200, data.listContent());
-                } else {
-                    requireContentEditor(q);
-                    long createdId = data.addContent(required(body, "title"), required(body, "category"), optional(body, "body"));
-                    created(r, path + "/" + createdId, Map.of("id", createdId));
-                }
+                requireSameSite(q);
+                require(q, "admin");
+                json(r, 200, data.listContent());
             }
             case ITEM -> {
-                if ("GET".equals(method)) {
-                    json(r, 200, existing(data.findContent(id)));
-                    return;
-                }
-                requireContentEditor(q);
-                if ("DELETE".equals(method)) {
-                    data.deleteContent(id);
-                } else {
-                    existing(data.findContent(id));
-                    data.editContent(id, text(body, "title"), text(body, "category"), text(body, "body"), flag(body, "active"));
-                }
-                r.setStatus(204);
+                requireSameSite(q);
+                require(q, "admin");
+                json(r, 200, existing(data.findContent(id)));
             }
 
             case BROWSING, DELIVERIES, DELIVERY, DELIVERY_EVENT, ADS, AD, AD_APPROVAL, AD_STATUS, SLOTS, SLOT, MEMBERS, PROFILES, STATS ->
@@ -180,31 +175,25 @@ public class Api extends HttpServlet {
                           String method, JsonObject body, SiteService data) throws Exception {
         String id = segment(path, 2);
         String source = forwardedSite(q, resource);
+        if (source == null) requireSameSite(q);
         switch (resource) {
             case BROWSING -> {
-                long event = data.recordBrowse(identity(q, r, source), required(body, "product"), required(body, "category"));
+                long event = data.recordBrowse(relayedIdentity(q, source), required(body, "product"), required(body, "category"));
                 json(r, 201, Map.of("id", event));
             }
             case DELIVERIES -> {
-                String targetSite = source == null ? required(body, "site") : source;
-                if (source != null && body.has("site") && !source.equals(text(body, "site"))) {
-                    throw new SecurityException("广告位必须属于请求站点");
-                }
-                var delivery = data.selectAd(identity(q, r, source), targetSite);
+                var delivery = data.selectAd(relayedIdentity(q, source), source);
                 if (delivery.containsKey("delivery")) created(r, path + "/" + delivery.get("delivery"), delivery);
                 else r.setStatus(204);
             }
             case DELIVERY -> {
-                var delivery = existing(data.findDelivery(id, identity(q, r, source)));
-                if (source != null && !source.equals(delivery.get("site"))) throw notFound();
+                var delivery = existing(data.findDelivery(id, relayedIdentity(q, source), source));
                 json(r, 200, delivery);
             }
             case DELIVERY_EVENT -> {
-                if (source != null) {
-                    var delivery = existing(data.findDelivery(id, identity(q, r, source)));
-                    if (!source.equals(delivery.get("site"))) throw notFound();
+                if (!data.recordAdEvent(id, relayedIdentity(q, source), source, path.endsWith("/click") ? "click" : "view")) {
+                    throw notFound();
                 }
-                data.recordAdEvent(id, path.endsWith("/click") ? "click" : "view");
                 r.setStatus(204);
             }
             case ADS -> {
@@ -212,8 +201,9 @@ public class Api extends HttpServlet {
                     require(q, "admin", "merchant");
                     json(r, 200, data.listAds(uid(q), role(q)));
                 } else {
-                    String phone = phone(q, source);
-                    long ad = data.submitAd(phone, required(body, "title"), required(body, "category"),
+                    if (source == null) require(q, "merchant");
+                    String owner = source == null ? uid(q) : data.linkedAdvertiser(q.getHeader("X-Shop-Account"));
+                    long ad = data.submitAd(owner, required(body, "title"), required(body, "category"),
                             required(body, "product"), required(body, "landing"), required(body, "budget"));
                     created(r, path + "/" + ad, Map.of("id", ad));
                 }
@@ -294,35 +284,26 @@ public class Api extends HttpServlet {
         String source = q.getHeader("X-Site");
         String key = q.getHeader("X-Key");
         String forwardedPhone = q.getHeader("X-Phone");
-        if (source == null && key == null && forwardedPhone == null) return null;
+        if (source == null && key == null && forwardedPhone == null && q.getHeader("X-Shop-Account") == null) return null;
         boolean shopAction = "shop".equals(source)
                 && (resource == Resource.BROWSING || (resource == Resource.ADS && "POST".equals(q.getMethod())));
         boolean mediaAction = ("news".equals(source) || "feed".equals(source))
                 && List.of(Resource.DELIVERIES, Resource.DELIVERY, Resource.DELIVERY_EVENT).contains(resource);
-        if (internalKey == null || internalKey.isBlank() || !Objects.equals(internalKey, key)
+        if (q.getHeader("Origin") != null || internalKey == null || internalKey.isBlank()
+                || key == null || !MessageDigest.isEqual(internalKey.getBytes(StandardCharsets.UTF_8), key.getBytes(StandardCharsets.UTF_8))
                 || !(shopAction || mediaAction)) throw new SecurityException("无效的站间请求");
         return source;
     }
 
-    private static String phone(HttpServletRequest q, String source) {
-        if (source != null) return SiteService.normalizePhone(Objects.toString(q.getHeader("X-Phone"), ""));
-        return "1".equals(q.getParameter("anonymous")) ? "" : sessionValue(q, "phone");
+    private static String relayedPhone(HttpServletRequest q) {
+        String phone = q.getHeader("X-Phone");
+        if (phone == null || phone.isBlank()) throw new SecurityException("缺少已登录用户的站间身份");
+        return SiteService.normalizePhone(phone);
     }
 
-    private String identity(HttpServletRequest q, HttpServletResponse r, String source) throws Exception {
-        String phone = phone(q, source);
-        if (!phone.isEmpty()) return SiteService.phoneIdentity(phone, internalKey);
-        String visitor = "";
-        if (q.getCookies() != null) {
-            for (var cookie : q.getCookies()) {
-                if ("visitor".equals(cookie.getName())) visitor = cookie.getValue();
-            }
-        }
-        if (!visitor.matches("[a-f0-9-]{36}")) {
-            visitor = UUID.randomUUID().toString();
-            r.addHeader("Set-Cookie", "visitor=" + visitor + "; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=None");
-        }
-        return "v:" + visitor;
+    private String relayedIdentity(HttpServletRequest q, String source) throws Exception {
+        if (source == null) throw new SecurityException("请通过已登录的商城或媒体站点操作");
+        return SiteService.phoneIdentity(relayedPhone(q), identityKey);
     }
 
     private Map<String, Object> session(HttpServletRequest q) {
@@ -336,14 +317,6 @@ public class Api extends HttpServlet {
         if (origin != null && !origin.equals(publicUrl)) throw new SecurityException("请在本站完成操作");
     }
 
-    private void requireContentEditor(HttpServletRequest q) {
-        requireSameSite(q);
-        require(q, site.equals("shop") ? "merchant" : "publisher");
-        if (role(q).equals("publisher") && !uid(q).equals(site)) {
-            throw new SecurityException("不能管理其他媒体");
-        }
-    }
-
     private static void require(HttpServletRequest q, String... roles) {
         if (!Arrays.asList(roles).contains(role(q))) throw new SecurityException("请使用对应角色登录");
     }
@@ -355,6 +328,14 @@ public class Api extends HttpServlet {
 
     private static String uid(HttpServletRequest q) { return sessionValue(q, "uid"); }
     private static String role(HttpServletRequest q) { return sessionValue(q, "role"); }
+
+    private static void refreshSession(HttpServletRequest q, SiteService data) throws Exception {
+        String username = uid(q);
+        if (!username.isEmpty() && !data.isCurrentAccount(username, sessionValue(q, "phone"), role(q))) {
+            var session = q.getSession(false);
+            if (session != null) session.invalidate();
+        }
+    }
 
     private static JsonObject input(HttpServletRequest q) throws IOException {
         byte[] bytes = q.getInputStream().readNBytes(MAX_BODY + 1);

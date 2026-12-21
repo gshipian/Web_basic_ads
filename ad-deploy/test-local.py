@@ -41,23 +41,26 @@ class Client:
   assert cfg['user']==name and 'phone' not in cfg,cfg
  def register(self,site,name,phone,password,expect=201,**extra):
   return self.call(site,'accounts',{'username':name,'password':password,'phone':phone,**extra},expect)
- def deliver(self,slot,via='platform',expect=201):
-  response=self.call(via,'ad-deliveries',{'site':slot},expect)
+ def deliver(self,slot,via=None,expect=201):
+  response=self.call(via or slot,'ad-deliveries',{'site':slot},expect)
   if expect==201:
    assert self.headers.get('Location')=='/api/ad-deliveries/'+response['delivery']
   return response
- def report(self,delivery,kind,via='platform'):
+ def report(self,delivery,kind,via='news',expect=204):
   resource='impression' if kind=='view' else 'click'
-  return self.call(via,f'ad-deliveries/{delivery}/{resource}',method='PUT')
+  return self.call(via,f'ad-deliveries/{delivery}/{resource}',expect=expect,method='PUT')
 checks=[]
 def check(name,fn):
  fn();checks.append(name);print('PASS',name,flush=True)
-admin=Client();anon=Client();user=Client();merchant=Client();publisher=Client()
+admin=Client();anon=Client();user=Client();merchant=Client();publisher=Client();reader=Client()
 def pages():
  for s,base in BASE.items():
   assert u.build_opener(u.ProxyHandler({})).open(base,timeout=5).status==200
   assert anon.call(s,'session')['site']==s
-  assert len(anon.call(s,CATALOG[s]))>=3
+  if s=='platform':
+   anon.call(s,CATALOG[s],expect=403)
+  else:
+   assert len(anon.call(s,CATALOG[s]))>=3
 check('four pages, JSON API and separate databases',pages)
 def rest_contract():
  anon.call('platform','ad-deliveries',expect=405)
@@ -70,12 +73,24 @@ check('HTTP methods, CORS preflight and removed action route',rest_contract)
 check('admin login',lambda:admin.login('admin'))
 check('incorrect password rejected',lambda:Client().call('platform','session',{'username':'admin','password':'wrong'},403))
 check('anonymous administration rejected',lambda:anon.call('platform','members',expect=403))
-def match():
- anon.call('platform','browsing-events',{'product':1,'category':'数码'})
- for s in ['news','feed']:assert str(anon.deliver(s)['product'])=='1'
- anon.call('platform','browsing-events',{'product':2,'category':'运动'})
- assert str(anon.deliver('news')['product'])=='2'
-check('anonymous browse -> two media -> interest change',match)
+def guest_permissions():
+ for site,catalog in CATALOG.items():
+  anon.call(site,'ui-events',{'type':'view','target':'home'},403)
+  if site=='platform':
+   for path in ('content/1','ads','ads/1','members','profiles','slots','stats'):
+    anon.call(site,path,expect=403)
+  else:
+   anon.call(site,catalog+'?manage=1',expect=403)
+   anon.call(site,catalog+'/1?manage=1',expect=403)
+   anon.call(site,catalog,{'title':'Denied','category':'数码'},403)
+   anon.call(site,catalog+'/1',{'title':'Denied'},403,method='PATCH')
+   anon.call(site,catalog+'/1',expect=403,method='DELETE')
+ for site in ('shop','platform'):
+  anon.call(site,'browsing-events',{'product':1,'category':'数码'},403)
+  anon.call(site,'ads',{},403)
+ for site in ('news','feed','platform'):
+  anon.deliver('news',via=site,expect=403)
+check('guests see only published storefront/media content and no platform business data',guest_permissions)
 def test_number():
  return f'199{randbelow(100_000_000):08d}'
 def authflow():
@@ -93,8 +108,7 @@ def authflow():
  for site in ['platform','news','feed']:
   name,password=accounts[site]
   user.login(name,site,password)
- ad=user.deliver('news')
- assert str(ad['product'])=='3' and ad['reason']=='最近浏览商品',ad
+ user.deliver('news',via='platform',expect=403)
  user.cookies.pop('AD_PLATFORM',None)
  for site in ['news','feed']:
   ad=user.deliver(site,via=site)
@@ -117,23 +131,38 @@ def registration_rules():
  client.call('platform','members',expect=403)
 check('phone required, normalized and unique per site; username unique; registration cannot grant admin',registration_rules)
 def billing():
- delivery=anon.deliver('news')['delivery']
- anon.report(delivery,'view');anon.report(delivery,'view')
- anon.report(delivery,'click');before=admin.call('platform','stats');anon.report(delivery,'click')
+ reader.login('user1','shop');reader.login('news-user1','news');reader.login('feed-user1','feed')
+ reader.call('shop','browsing-events',{'product':1})
+ creative=reader.deliver('news')
+ assert set(creative)=={'id','title','category','product','landing','delivery','reason'},creative
+ delivery=creative['delivery']
+ reader.report(delivery,'view');reader.report(delivery,'view')
+ reader.report(delivery,'click');before=admin.call('platform','stats');reader.report(delivery,'click')
  assert before==admin.call('platform','stats')
- receipt=anon.call('platform',f'ad-deliveries/{delivery}')
+ receipt=reader.call('news',f'ad-deliveries/{delivery}')
  assert receipt['seen']==receipt['clicked']==1,(receipt,delivery)
+ other=Client()
+ other.login('news-user2','news')
+ other.call('news',f'ad-deliveries/{delivery}',expect=404)
+ other.report(delivery,'click',expect=404)
+ reader.call('feed',f'ad-deliveries/{delivery}',expect=404)
+ reader.report(delivery,'click',via='feed',expect=404)
+ anon.call('news',f'ad-deliveries/{delivery}',expect=403)
+ reader.call('platform',f'ad-deliveries/{delivery}',expect=403)
+ admin.report(delivery,'click',via='platform',expect=403)
+ assert before==admin.call('platform','stats')
 check('exposure and click deduplication',billing)
 def submit():
  merchant.login('merchant','shop');merchant.login('merchant','platform');title='联调测试-'+uuid.uuid4().hex[:8]
- merchant.call('shop','ads',{'title':title,'category':'测试','product':'999','landing':BASE['shop']+'/?product=1','budget':11})
+ product=merchant.call('shop','products',{'title':title,'category':'测试'})['id']
+ merchant.call('shop','ads',{'title':title,'product':product,'budget':11})
  ads=merchant.call('platform','ads');ad=next(x for x in ads if x['title']==title);aid=ad['id']
- anon.call('platform','browsing-events',{'product':'999','category':'测试'});assert anon.deliver('news')['id']!=aid
- admin.call('platform',f'ads/{aid}/approval',{'approved':1,'reason':'联调通过'},method='PUT');chosen=anon.deliver('news');assert chosen['id']==aid
- merchant.call('platform',f'ads/{aid}/status',{'active':0},method='PUT');assert anon.deliver('news')['id']!=aid
+ reader.call('shop','browsing-events',{'product':product});assert reader.deliver('news')['id']!=aid
+ admin.call('platform',f'ads/{aid}/approval',{'approved':1,'reason':'联调通过'},method='PUT');chosen=reader.deliver('news');assert chosen['id']==aid
+ merchant.call('platform',f'ads/{aid}/status',{'active':0},method='PUT');assert reader.deliver('news')['id']!=aid
  merchant.call('platform',f'ads/{aid}/status',{'active':1},method='PUT')
- for typ in ['view','click']:anon.report(chosen['delivery'],typ)
- assert anon.deliver('news')['id']!=aid
+ for typ in ['view','click']:reader.report(chosen['delivery'],typ)
+ assert reader.deliver('news')['id']!=aid
  assert next(x for x in merchant.call('platform','ads') if x['id']==aid)['spent']==11
 check('shop submits -> admin reviews -> pause/resume -> budget exhausted',submit)
 def product_resource():
@@ -145,18 +174,94 @@ def product_resource():
   merchant.call('shop',path,{'price':'18.90'},method='PATCH')
   saved=anon.call('shop',path)
   assert saved['title']=='REST test product' and saved['price_cents']==1890 and saved['body']=='fixture',saved
+  merchant.call('shop',path,{'active':0},method='PATCH')
+  anon.call('shop',path,expect=404)
+  assert all(row['id']!=product['id'] for row in anon.call('shop','products'))
+  assert merchant.call('shop',path+'?manage=1')['active']==0
  finally:
   merchant.call('shop',path,method='DELETE')
-  merchant.call('shop',path,method='DELETE')
+  merchant.call('shop',path,expect=404,method='DELETE')
  anon.call('shop',path,expect=404)
 check('product resource creation, partial update and deletion',product_resource)
+if os.environ.get('AD_TEST_SECOND_SHOP_MERCHANT'):
+ def shop_product_ownership():
+  other=Client()
+  other.login(os.environ['AD_TEST_SECOND_SHOP_MERCHANT'],'shop')
+  phone=os.environ.get('AD_TEST_SECOND_SHOP_MERCHANT_PHONE')
+  if phone:
+   admin.call('platform','members',{'username':'unlinked-'+uuid.uuid4().hex[:8],
+       'phone':phone,'password':'password123','role':'merchant'})
+   own=other.call('shop','products',{'title':'Unlinked advertiser test','category':'家居'})['id']
+   try:
+    other.call('shop','ads',{'title':'Denied','product':own,'budget':100},403)
+   finally:
+    other.call('shop',f'products/{own}',method='DELETE')
+  item=merchant.call('shop','products',{'title':'Shop ownership test','category':'家居'})['id']
+  path=f'products/{item}'
+  try:
+   assert other.call('shop',path)['id']==item
+   assert all(row['id']!=item for row in other.call('shop','products?manage=1'))
+   other.call('shop',path+'?manage=1',expect=404)
+   other.call('shop',path,{'title':'Denied'},404,method='PATCH')
+   other.call('shop',path,expect=404,method='DELETE')
+   other.call('shop','ads',{'title':'Denied','product':item,'budget':100},404)
+   merchant.call('shop',path,{'active':0},method='PATCH')
+   other.call('shop',path,expect=404)
+   assert merchant.call('shop',path+'?manage=1')['id']==item
+  finally:
+   merchant.call('shop',path,method='DELETE')
+ check('shop product ownership and explicit links for cross-site ad submissions',shop_product_ownership)
 def slots():
  publisher.login('news');publisher.call('platform','slots/feed',{'name':'新闻推荐位','active':0},403,method='PUT')
  publisher.call('platform','slots/news',{'name':'新闻推荐位','active':0},method='PUT')
- assert anon.deliver('news',expect=204) is None
- assert anon.deliver('feed')['delivery']
+ assert reader.deliver('news',expect=204) is None
+ assert reader.deliver('feed')['delivery']
  publisher.call('platform','slots/news',{'name':'新闻推荐位','active':1},method='PUT')
 check('publisher isolation and slot enable/disable',slots)
+def media_management_visibility():
+ for site in ('news','feed'):
+  editor=Client()
+  editor.login(site,site)
+  catalog=CATALOG[site]
+  item=editor.call(site,catalog,{'title':'Moderation test','category':'数码'})['id']
+  path=f'{catalog}/{item}'
+  try:
+   assert anon.call(site,path)['id']==item
+   editor.call(site,path,{'active':0},method='PATCH')
+   anon.call(site,path,expect=404)
+   reader.call(site,path,expect=404)
+   reader.call(site,catalog+'?manage=1',expect=403)
+   reader.call(site,path,{'active':1},403,method='PATCH')
+   reader.call(site,path,expect=403,method='DELETE')
+   assert all(row['id']!=item for row in reader.call(site,catalog))
+   assert editor.call(site,path+'?manage=1')['active']==0
+  finally:
+   editor.call(site,path,method='DELETE')
+check('only the designated media publisher can read and edit unpublished posts',media_management_visibility)
+
+def platform_ownership():
+ other=Client()
+ name='merchant-'+uuid.uuid4().hex[:8]
+ admin.call('platform','members',{'username':name,'phone':test_number(),'password':'password123','role':'merchant'})
+ other.login(name,password='password123')
+ assert not other.call('platform','ads')
+ assert not other.call('platform','stats')
+ target=merchant.call('platform','ads')[0]
+ path=f"ads/{target['id']}"
+ other.call('platform',path,expect=404)
+ other.call('platform',path,{'title':'Denied'},404,method='PATCH')
+ other.call('platform',path+'/status',{'active':0},404,method='PUT')
+ other.call('platform',path+'/approval',{'approved':1},403,method='PUT')
+ other.call('platform','members',expect=403)
+ other.call('platform','profiles',expect=403)
+ user.call('platform','ads',{},403)
+ assert merchant.call('platform',path)==target
+ other.call('platform','ui-events',{'type':'view','target':'home'},204)
+ admin.call('platform','members?username='+p.quote(name),{'enabled':0},method='PATCH')
+ other.call('platform','ui-events',{'type':'view','target':'home'},403)
+ other.call('platform','ads',expect=403)
+ assert other.call('platform','session')['user']==''
+check('advertiser ownership, administrator rights and disabled sessions',platform_ownership)
 def account_isolation():
  a,b=Client(),Client()
  name='same-name-'+uuid.uuid4().hex[:8]
@@ -172,7 +277,7 @@ def account_isolation():
  assert a.call('shop','session')['user']==name
  assert a.call('feed','session')['user']=='feed-user1'
  a.deliver('news',via='news',expect=403)
- assert a.call('platform','ad-deliveries?anonymous=1',{'site':'news'})['reason']=='通用广告'
+ a.call('platform','ad-deliveries?anonymous=1',{'site':'news'},403)
 check('same username with different phones stays isolated; logout affects only the current site',account_isolation)
 def trusted_identity():
  client=Client()
@@ -194,13 +299,14 @@ def trusted_identity():
 check('relayed identity comes from the local session; old login exchange is disabled',trusted_identity)
 def concurrent_billing():
  c=Client();c.login('merchant');tag=uuid.uuid4().hex[:12]
- c.call('platform','ads',{'title':'Concurrent-'+tag,'category':tag,'product':tag,'landing':BASE['shop']+'/?product=1','budget':11})
+ product=merchant.call('shop','products',{'title':tag,'category':tag})['id']
+ c.call('platform','ads',{'title':'Concurrent-'+tag,'category':tag,'product':product,'landing':BASE['shop']+'/?product=1','budget':11})
  ad=next(a for a in c.call('platform','ads') if a['title']=='Concurrent-'+tag)
  admin.call('platform',f"ads/{ad['id']}/approval",{'approved':1,'reason':'test'},method='PUT')
- guest=Client();guest.call('platform','browsing-events',{'product':tag,'category':tag})
- deliveries=[guest.deliver('news')['delivery'] for _ in range(6)]
+ reader.call('shop','browsing-events',{'product':product})
+ deliveries=[reader.deliver('news')['delivery'] for _ in range(6)]
  def send(pair):
-  visitor=Client();visitor.cookies=guest.cookies.copy()
+  visitor=Client();visitor.cookies=reader.cookies.copy()
   return visitor.report(*pair)
  with ThreadPoolExecutor(max_workers=6) as pool:list(pool.map(send,[(d,t) for d in deliveries for t in ['view','click','view','click']]))
  # Lock acquisition order is not fixed. A click costs 10 cents; if at
@@ -214,11 +320,11 @@ def concurrent_billing():
  assert sum(r['impressions'] for r in rows)==6 and sum(r['clicks'] for r in rows)==6
  # With enough budget, concurrent duplicate reports for one delivery must
  # always produce exactly one view charge and one click charge.
- c.call('platform','ads',{'title':'Duplicate-'+tag,'category':tag,'product':tag,'landing':BASE['shop']+'/','budget':100})
+ c.call('platform','ads',{'title':'Duplicate-'+tag,'category':tag,'product':product,'landing':BASE['shop']+'/','budget':100})
  full=next(a for a in c.call('platform','ads') if a['title']=='Duplicate-'+tag)
  admin.call('platform',f"ads/{full['id']}/approval",{'approved':1,'reason':'test'},method='PUT')
  c.call('platform',f"ads/{ad['id']}/status",{'active':0},method='PUT')
- delivery=guest.deliver('news')['delivery']
+ delivery=reader.deliver('news')['delivery']
  with ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(send,[(delivery,t) for _ in range(8) for t in ['view','click']]))
  assert next(a for a in c.call('platform','ads') if a['id']==full['id'])['spent']==11
  rows=[r for r in admin.call('platform','stats') if r['title']==full['title']]
@@ -230,13 +336,16 @@ def category_tie():
  c=Client();c.login('merchant');tag=uuid.uuid4().hex[:12]
  categories=[tag+'A',tag+'B']
  ids=[]
+ visitor=Client()
+ visitor.login('user2','shop')
+ visitor.login('news-user2','news')
  for cat in categories:
+  product=merchant.call('shop','products',{'title':cat,'category':cat})['id']
+  visitor.call('shop','browsing-events',{'product':product})
   c.call('platform','ads',{'title':cat,'category':cat,'product':cat,'landing':BASE['shop']+'/','budget':100})
   aid=next(x['id'] for x in c.call('platform','ads') if x['title']==cat);ids.append(aid)
   admin.call('platform',f'ads/{aid}/approval',{'approved':1,'reason':'test'},method='PUT')
- guest=Client()
- for cat in categories:guest.call('platform','browsing-events',{'product':'no-exact-product','category':cat})
- assert all(guest.deliver('news')['category']==categories[-1] for _ in range(6))
+ assert all(visitor.deliver('news')['category']==categories[-1] for _ in range(6))
  for aid in ids:c.call('platform',f'ads/{aid}/status',{'active':0},method='PUT')
 check('equal category scores prefer the most recently viewed category',category_tie)
 def fee_totals():

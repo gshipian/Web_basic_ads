@@ -31,47 +31,60 @@ public final class SiteDao implements AutoCloseable {
         }
     }
 
-    public List<Map<String, Object>> listContent() throws Exception {
+    private static final String PRODUCT_FIELDS =
+            "id,title,category,body,active,price_cents,image_jpeg IS NOT NULL AS has_image";
+
+    public List<Map<String, Object>> listContent(String owner) throws Exception {
         return Database.query(connection,
-                "SELECT id,title,category,body,active,price_cents,image_jpeg IS NOT NULL AS has_image FROM content ORDER BY id");
+                "SELECT " + PRODUCT_FIELDS + " FROM content WHERE (? IS NULL AND active=1) OR owner=? ORDER BY id",
+                owner, owner);
     }
 
-    public byte[] findProductImage(String id) throws Exception {
-        try (var query = connection.prepareStatement("SELECT image_jpeg FROM content WHERE id=? AND active=1")) {
+    public byte[] findProductImage(String id, String owner) throws Exception {
+        try (var query = connection.prepareStatement(
+                "SELECT image_jpeg FROM content WHERE id=? AND ((? IS NULL AND active=1) OR owner=?)")) {
             query.setString(1, id);
+            query.setString(2, owner);
+            query.setString(3, owner);
             try (var rows = query.executeQuery()) {
                 return rows.next() ? rows.getBytes(1) : null;
             }
         }
     }
 
-    public List<Map<String, Object>> findContent(String id) throws Exception {
-        return Database.query(connection, "SELECT id,title,category,body,active,price_cents,image_jpeg IS NOT NULL AS has_image FROM content WHERE id=?", id);
+    public List<Map<String, Object>> findContent(String id, String owner) throws Exception {
+        return Database.query(connection, "SELECT " + PRODUCT_FIELDS
+                + " FROM content WHERE id=? AND ((? IS NULL AND active=1) OR owner=?)", id, owner, owner);
     }
 
-    public void editContent(String id, String title, String category, String body, String active,
+    public boolean editContent(String id, String owner, String title, String category, String body, String active,
                             Integer priceCents, byte[] image, boolean removeImage) throws Exception {
-        Database.exec(connection,
+        return Database.exec(connection,
                 """
                 UPDATE content SET title=COALESCE(?,title),category=COALESCE(?,category),body=COALESCE(?,body),active=COALESCE(?,active),price_cents=COALESCE(?,price_cents),
-                image_jpeg=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_jpeg) END WHERE id=?
-                """, title, category, body, active, priceCents, removeImage, image, id);
+                image_jpeg=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_jpeg) END WHERE id=? AND owner=?
+                """, title, category, body, active, priceCents, removeImage, image, id, owner) > 0;
     }
 
-    public void deleteContent(String id) throws Exception {
-        Database.exec(connection,
-                "DELETE FROM content WHERE id=?", id);
+    public boolean deleteContent(String id, String owner) throws Exception {
+        return Database.exec(connection, "DELETE FROM content WHERE id=? AND owner=?", id, owner) > 0;
     }
 
-    public long addContent(String title, String category, String body, Integer priceCents, byte[] image) throws Exception {
+    public long addContent(String owner, String title, String category, String body, Integer priceCents, byte[] image) throws Exception {
         return Database.insert(connection,
-                "INSERT INTO content(title,category,body,price_cents,image_jpeg) VALUES(?,?,?,?,?)",
-                title, category, body, priceCents, image);
+                "INSERT INTO content(owner,title,category,body,price_cents,image_jpeg) VALUES(?,?,?,?,?,?)",
+                owner, title, category, body, priceCents, image);
     }
 
     public List<Map<String, Object>> findEnabledUser(String username) throws Exception {
         return Database.query(connection,
                 "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
+    }
+
+    public boolean isEnabledAccount(String username, String phone, String role) throws Exception {
+        return !Database.query(connection,
+                "SELECT 1 FROM users WHERE username=? AND phone=? AND role=? AND enabled=1",
+                username, phone, role).isEmpty();
     }
 
     public long recordBrowse(String who, String product, String category) throws Exception {

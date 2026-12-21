@@ -85,6 +85,10 @@ public class Api extends HttpServlet {
             }
 
             if (resource == Resource.SESSION && "GET".equals(method)) {
+                requireSameSite(q);
+                if (!uid(q).isEmpty()) {
+                    try (var data = new SiteService()) { refreshSession(q, data); }
+                }
                 json(r, 200, session(q));
                 return;
             }
@@ -97,10 +101,11 @@ public class Api extends HttpServlet {
             }
 
             JsonObject body = "GET".equals(method) || "DELETE".equals(method) ? new JsonObject() : input(q);
-            if (List.of(Resource.DELIVERIES, Resource.DELIVERY, Resource.DELIVERY_EVENT).contains(resource)) {
-                forward(resource, q, r, path, body);
-            } else {
-                try (var data = new SiteService()) {
+            try (var data = new SiteService()) {
+                refreshSession(q, data);
+                if (List.of(Resource.DELIVERIES, Resource.DELIVERY, Resource.DELIVERY_EVENT).contains(resource)) {
+                    forward(resource, q, r, path, body);
+                } else {
                     dispatchLocal(resource, q, r, path, method, body, data);
                 }
             }
@@ -132,8 +137,9 @@ public class Api extends HttpServlet {
             case SESSION -> {
                 requireSameSite(q);
                 var account = data.login(required(body, "username"), required(body, "password"));
+                var previous = q.getSession(false);
+                if (previous != null) previous.invalidate();
                 var current = q.getSession();
-                q.changeSessionId();
                 current.setAttribute("uid", account.get("username"));
                 current.setAttribute("role", account.get("role"));
                 current.setAttribute("phone", account.get("phone"));
@@ -146,7 +152,7 @@ public class Api extends HttpServlet {
             }
             case CATALOG -> {
                 if ("GET".equals(method)) {
-                    json(r, 200, data.listContent());
+                    json(r, 200, data.listContent(managementView(q)));
                 } else {
                     requireContentEditor(q);
                     long createdId = data.addContent(required(body, "title"), required(body, "category"), optional(body, "body"));
@@ -155,14 +161,14 @@ public class Api extends HttpServlet {
             }
             case ITEM -> {
                 if ("GET".equals(method)) {
-                    json(r, 200, existing(data.findContent(id)));
+                    json(r, 200, existing(data.findContent(id, managementView(q))));
                     return;
                 }
                 requireContentEditor(q);
                 if ("DELETE".equals(method)) {
                     data.deleteContent(id);
                 } else {
-                    existing(data.findContent(id));
+                    existing(data.findContent(id, true));
                     data.editContent(id, text(body, "title"), text(body, "category"), text(body, "body"), flag(body, "active"));
                 }
                 r.setStatus(204);
@@ -214,10 +220,16 @@ public class Api extends HttpServlet {
 
     private void requireContentEditor(HttpServletRequest q) {
         requireSameSite(q);
-        require(q, site.equals("shop") ? "merchant" : "publisher");
-        if (role(q).equals("publisher") && !uid(q).equals(site)) {
+        require(q, "publisher");
+        if (!uid(q).equals(site)) {
             throw new SecurityException("不能管理其他媒体");
         }
+    }
+
+    private boolean managementView(HttpServletRequest q) {
+        if (!"1".equals(q.getParameter("manage"))) return false;
+        requireContentEditor(q);
+        return true;
     }
 
     private static void require(HttpServletRequest q, String... roles) {
@@ -231,6 +243,14 @@ public class Api extends HttpServlet {
 
     private static String uid(HttpServletRequest q) { return sessionValue(q, "uid"); }
     private static String role(HttpServletRequest q) { return sessionValue(q, "role"); }
+
+    private static void refreshSession(HttpServletRequest q, SiteService data) throws Exception {
+        String username = uid(q);
+        if (!username.isEmpty() && !data.isCurrentAccount(username, sessionValue(q, "phone"), role(q))) {
+            var session = q.getSession(false);
+            if (session != null) session.invalidate();
+        }
+    }
 
     private static JsonObject input(HttpServletRequest q) throws IOException {
         byte[] bytes = q.getInputStream().readNBytes(MAX_BODY + 1);

@@ -14,7 +14,7 @@ INSERT INTO shop.users(phone,username,password_hash,role) VALUES
  ('19000000005','user1','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user'),
  ('19000000006','user2','c9aac2077675ea18e5d6c6861b242d1dd853bbdb786d5b46fab1bca3c190f158','user');
 CREATE TABLE content(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(200),category VARCHAR(30),body TEXT,active INT DEFAULT 1,
- price_cents INT NULL,image_jpeg MEDIUMBLOB NULL);
+ price_cents INT NULL,image_jpeg MEDIUMBLOB NULL,owner VARCHAR(60) NOT NULL DEFAULT 'merchant');
 INSERT INTO content(title,category,body,price_cents) VALUES
  ('轻巧无线耳机','数码','课堂演示内容，点击了解详情。',19900),
  ('轻跑运动鞋','运动','课堂演示内容，点击了解详情。',26900),
@@ -43,6 +43,8 @@ INSERT INTO content(title,category,body) VALUES('运动生活新发现','运动'
 INSERT INTO content(title,category,body) VALUES('食品生活新发现','食品','课堂演示内容，点击了解详情。');
 CREATE TABLE events(id BIGINT AUTO_INCREMENT PRIMARY KEY,who VARCHAR(100),product VARCHAR(50),category VARCHAR(30));
 CREATE TABLE ads(id INT AUTO_INCREMENT PRIMARY KEY,owner VARCHAR(60),title VARCHAR(200),category VARCHAR(30),product VARCHAR(50),landing VARCHAR(500),budget INT,spent INT DEFAULT 0,approved INT DEFAULT 0,active INT DEFAULT 1,reason VARCHAR(500),starts TIMESTAMP DEFAULT CURRENT_TIMESTAMP,ends TIMESTAMP DEFAULT '2030-12-31 00:00:00');
+CREATE TABLE shop_advertisers(shop_user VARCHAR(60) PRIMARY KEY,platform_user VARCHAR(60) NOT NULL UNIQUE);
+INSERT INTO shop_advertisers(shop_user,platform_user) VALUES('merchant','merchant');
 CREATE TABLE deliveries(id VARCHAR(40) PRIMARY KEY,ad_id INT,site VARCHAR(40),who VARCHAR(100),reason VARCHAR(80),seen INT DEFAULT 0,clicked INT DEFAULT 0,charge INT DEFAULT 0,FOREIGN KEY(ad_id) REFERENCES ads(id));
 CREATE DATABASE IF NOT EXISTS news CHARACTER SET utf8mb4;
 CREATE USER IF NOT EXISTS 'news'@'%' IDENTIFIED BY 'demo-local-password';

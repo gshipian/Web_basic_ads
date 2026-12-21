@@ -39,6 +39,10 @@ public final class SiteService implements AutoCloseable {
         createAccount(username, password, phone, "user");
     }
 
+    public boolean isCurrentAccount(String username, String phone, String role) throws Exception {
+        return dao.isEnabledAccount(username, phone, role);
+    }
+
     public void addMember(String username, String password, String phone, String role) throws Exception {
         if (!List.of("merchant", "publisher", "user").contains(role)) {
             throw new IllegalArgumentException("角色错误");
@@ -78,11 +82,17 @@ public final class SiteService implements AutoCloseable {
                 hmac.doFinal(("ads-phone:" + normalizePhone(phone)).getBytes(StandardCharsets.UTF_8)));
     }
 
-    public long submitAd(String phone, String title, String category, String product,
+    public String linkedAdvertiser(String shopAccount) throws Exception {
+        if (shopAccount == null || shopAccount.isBlank()) throw new SecurityException("缺少商城商家身份");
+        return dao.findLinkedAdvertiser(shopAccount).stream()
+                .map(row -> row.get("platform_user").toString())
+                .findFirst()
+                .orElseThrow(() -> new SecurityException("该商城账号尚未关联平台广告商"));
+    }
+
+    public long submitAd(String owner, String title, String category, String product,
                          String landing, String budgetValue) throws Exception {
-        var merchants = dao.findMerchantByPhone(phone);
-        if (merchants.isEmpty()) throw new SecurityException("请使用与平台商家账号绑定的手机号提交");
-        String owner = merchants.get(0).get("username").toString();
+        if (!dao.isEnabledMerchant(owner)) throw new SecurityException("需要已启用的平台广告商账号");
         int budget = Integer.parseInt(budgetValue);
         if (budget < 11) throw new IllegalArgumentException("预算至少11分");
         URI link = URI.create(landing);
@@ -102,9 +112,9 @@ public final class SiteService implements AutoCloseable {
         return ad;
     }
 
-    public void recordAdEvent(String id, String type) throws Exception {
+    public boolean recordAdEvent(String id, String who, String site, String type) throws Exception {
         if (!List.of("view", "click").contains(type)) throw new IllegalArgumentException("无效事件类型");
-        AdService.event(dao, id, type.equals("click"));
+        return AdService.event(dao, id, who, site, type.equals("click"));
     }
 
     public List<Map<String, Object>> listContent() throws Exception {
@@ -139,8 +149,8 @@ public final class SiteService implements AutoCloseable {
         return dao.findAd(id, username, role).stream().findFirst().orElse(null);
     }
 
-    public Map<String, Object> findDelivery(String id, String who) throws Exception {
-        return dao.findDelivery(id, who).stream().findFirst().orElse(null);
+    public Map<String, Object> findDelivery(String id, String who, String site) throws Exception {
+        return dao.findDelivery(id, who, site).stream().findFirst().orElse(null);
     }
 
     public void reviewAd(String id, String approved, String reason) throws Exception {

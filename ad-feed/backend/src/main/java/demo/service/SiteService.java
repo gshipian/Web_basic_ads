@@ -39,6 +39,10 @@ public final class SiteService implements AutoCloseable {
         createAccount(username, password, phone, "user");
     }
 
+    public boolean isCurrentAccount(String username, String phone, String role) throws Exception {
+        return dao.isEnabledAccount(username, phone, role);
+    }
+
     public void addMember(String username, String password, String phone, String role) throws Exception {
         if (!List.of("merchant", "publisher", "user").contains(role)) {
             throw new IllegalArgumentException("角色错误");
@@ -107,12 +111,12 @@ public final class SiteService implements AutoCloseable {
         AdService.event(dao, id, type.equals("click"));
     }
 
-    public List<Map<String, Object>> listContent() throws Exception {
-        return dao.listContent();
+    public List<Map<String, Object>> listContent(boolean managed) throws Exception {
+        return dao.listContent(managed);
     }
 
-    public Map<String, Object> findContent(String id) throws Exception {
-        return dao.findContent(id).stream().findFirst().orElse(null);
+    public Map<String, Object> findContent(String id, boolean managed) throws Exception {
+        return dao.findContent(id, managed).stream().findFirst().orElse(null);
     }
 
     public void editContent(String id, String title, String category, String body, String active) throws Exception {

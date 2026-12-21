@@ -6,6 +6,12 @@ CREATE PROCEDURE upgrade_catalog()
 BEGIN
  IF NOT EXISTS (
   SELECT 1 FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA='shop' AND TABLE_NAME='content' AND COLUMN_NAME='owner'
+ ) THEN
+  ALTER TABLE shop.content ADD COLUMN owner VARCHAR(60) NOT NULL DEFAULT 'merchant';
+ END IF;
+ IF NOT EXISTS (
+  SELECT 1 FROM information_schema.COLUMNS
   WHERE TABLE_SCHEMA='shop' AND TABLE_NAME='content' AND COLUMN_NAME='price_cents'
  ) THEN
   ALTER TABLE shop.content ADD COLUMN price_cents INT NULL;
@@ -25,3 +31,13 @@ DELIMITER ;
 
 CALL upgrade_catalog();
 DROP PROCEDURE upgrade_catalog;
+
+CREATE TABLE IF NOT EXISTS platform.shop_advertisers(
+ shop_user VARCHAR(60) PRIMARY KEY,
+ platform_user VARCHAR(60) NOT NULL UNIQUE
+);
+INSERT IGNORE INTO platform.shop_advertisers(shop_user,platform_user)
+SELECT s.username,p.username
+FROM shop.users s JOIN platform.users p ON s.phone=p.phone
+WHERE s.username='merchant' AND p.username='merchant' AND s.phone='19000000002'
+  AND s.role='merchant' AND p.role='merchant';

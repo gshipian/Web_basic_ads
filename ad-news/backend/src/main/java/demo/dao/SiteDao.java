@@ -31,13 +31,14 @@ public final class SiteDao implements AutoCloseable {
         }
     }
 
-    public List<Map<String, Object>> listContent() throws Exception {
+    public List<Map<String, Object>> listContent(boolean managed) throws Exception {
         return Database.query(connection,
-                "SELECT * FROM content ORDER BY id");
+                "SELECT id,title,category,body,active FROM content WHERE (? OR active=1) ORDER BY id", managed);
     }
 
-    public List<Map<String, Object>> findContent(String id) throws Exception {
-        return Database.query(connection, "SELECT * FROM content WHERE id=?", id);
+    public List<Map<String, Object>> findContent(String id, boolean managed) throws Exception {
+        return Database.query(connection,
+                "SELECT id,title,category,body,active FROM content WHERE id=? AND (? OR active=1)", id, managed);
     }
 
     public void editContent(String id, String title, String category, String body, String active) throws Exception {
@@ -58,6 +59,12 @@ public final class SiteDao implements AutoCloseable {
     public List<Map<String, Object>> findEnabledUser(String username) throws Exception {
         return Database.query(connection,
                 "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
+    }
+
+    public boolean isEnabledAccount(String username, String phone, String role) throws Exception {
+        return !Database.query(connection,
+                "SELECT 1 FROM users WHERE username=? AND phone=? AND role=? AND enabled=1",
+                username, phone, role).isEmpty();
     }
 
     public long recordBrowse(String who, String product, String category) throws Exception {

@@ -51,7 +51,7 @@ function detail(item) {
   const price = yuan(item);
   dialog(item.title,`${picture(item,'detail-picture')}<span class="category">${esc(item.category)}</span><h2>${esc(item.title)}</h2><p class="product-price">${price ? `¥ ${price}` : '暂未标价'}</p><p class="published-copy">${esc(body(item))}</p>`);
   bindPictures($('dialog-body'));
-  api('POST','browsing-events',{product:item.id,category:item.category},Site.config.platform).catch(error=>console.warn('Could not record product view',error));
+  if (Site.config.user) api('POST','browsing-events',{product:item.id}).catch(error=>console.warn('Could not record product view',error));
 }
 function render() {
   const query=$('search').value.trim().toLowerCase();
@@ -62,11 +62,11 @@ function render() {
   document.querySelectorAll('[data-product]').forEach(button=>button.onclick=run(()=>detail(products.find(item=>item.id==button.dataset.product))));
 }
 async function reload(){products=await api('GET','products');render();}
-function promote() {
-  const active = products.filter(item => item.active);
+async function promote() {
+  const active = (await api('GET','products?manage=1')).filter(item => item.active);
   if (!active.length) {
     dialog('推广商品', '<p>暂无已上架商品。请先到商品管理上架商品。</p><button type="button" id="open-product-editor" class="primary">去商品管理</button>');
-    $('open-product-editor').onclick = () => Site.contentManager(products,reload,productEditor);
+    $('open-product-editor').onclick = run(() => Site.contentManager(reload,productEditor));
     return;
   }
   const first = active.length === 1 ? active[0] : null;
@@ -79,9 +79,9 @@ function promote() {
     {name:'title',label:'广告标题',value:suggestedTitle,placeholder:'可沿用商品名称或输入广告标题',maxLength:200,count:true,wide:true},
     Site.budgetField
   ], async data => {
-    const item = find(data.product);
-    await api('POST','ads', {...data,budget:Math.round(Number(data.budget)*100),category:item.category,landing:landing(item)}, Site.config.platform);
+    await api('POST','ads', {...data,budget:Math.round(Number(data.budget)*100)});
   }, {
+    operation:'form-promote-product',
     intro:'选好商品后会自动带入商品分类和详情页。', label:'提交审核', message:'广告已提交，可前往星投广告查看审核进度。',
     onChange:({product}, {changed,input})=>{
       if (changed !== 'product') return;
@@ -106,8 +106,8 @@ async function start(){
  $('explore').onclick=()=>$('products').scrollIntoView({behavior:'smooth'});
  if(cfg.role==='merchant'){
   $('manage').hidden=false;$('create-ad').hidden=false;
-  $('manage').onclick=()=>Site.contentManager(products,reload,productEditor);
-  $('create-ad').onclick=promote;
+  $('manage').onclick=run(()=>Site.contentManager(reload,productEditor));
+  $('create-ad').onclick=run(promote);
  }
  const landing = new URL(location.href);
  const id = landing.searchParams.get('product');
@@ -116,6 +116,9 @@ async function start(){
  history.replaceState(history.state,'',landing);
  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') return;
  const item = products.find(x=>String(x.id)===id&&x.active);
- if (item) detail(item);
+ if (item) {
+  Site.reportOperation('view', 'product-details', item.id);
+  detail(item);
+ }
 }
 start().catch(e=>toast(e.message));

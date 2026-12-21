@@ -107,6 +107,9 @@ function Read-LocalWebsite([int]$Port, [string]$ApiPath){
  } finally { $response.Dispose() }
 }
 $names=@('shop','platform','news','feed');$origins=($names | ForEach-Object -Begin {$port=$BasePort} -Process {"http://127.0.0.1:$port";$port++}) -join ','
+$relayKey=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
+# Keep existing local interest records readable while rotating the relay credential.
+$env:AD_IDENTITY_KEY='local-demo-only-secret'
 foreach($site in $names){
  $port=$BasePort+[Array]::IndexOf($names,$site);$base=Join-Path $run $site;$web=Join-Path $base 'webapps\ROOT'
  foreach($dir in @('conf','logs','temp','work','webapps\ROOT\WEB-INF\lib')){New-Item -ItemType Directory -Force "$base\$dir" | Out-Null}
@@ -116,7 +119,7 @@ foreach($site in $names){
  Install-LocalWebClasses $base "$root\ad-$site\backend\src\main\java"
  [IO.File]::WriteAllText("$base\conf\server.xml",'<Server port="-1"><Service name="local"><Connector port="'+$port+'" address="127.0.0.1" protocol="HTTP/1.1" URIEncoding="UTF-8"/><Engine name="local" defaultHost="localhost"><Host name="localhost" appBase="webapps" autoDeploy="true"/></Engine></Service></Server>')
  [IO.File]::WriteAllText("$base\conf\context.xml",'<Context sessionCookieName="AD_'+$site.ToUpper()+'"/>')
- $env:SITE=$site;$env:DB_URL="jdbc:mysql://127.0.0.1:${DatabasePort}/${site}?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8";$env:DB_USER=$site;$env:DB_PASSWORD='demo-local-password';$env:PLATFORM_URL="http://127.0.0.1:$($BasePort+1)";$env:PLATFORM_INTERNAL=$env:PLATFORM_URL;$env:PUBLIC_URL="http://127.0.0.1:$port";$env:SHOP_URL="http://127.0.0.1:$BasePort";$env:ALLOWED_ORIGINS=$origins;$env:INTERNAL_KEY='local-demo-only-secret'
+ $env:SITE=$site;$env:DB_URL="jdbc:mysql://127.0.0.1:${DatabasePort}/${site}?allowPublicKeyRetrieval=true&useSSL=false&characterEncoding=UTF-8";$env:DB_USER=$site;$env:DB_PASSWORD='demo-local-password';$env:PLATFORM_URL="http://127.0.0.1:$($BasePort+1)";$env:PLATFORM_INTERNAL=$env:PLATFORM_URL;$env:PUBLIC_URL="http://127.0.0.1:$port";$env:SHOP_URL="http://127.0.0.1:$BasePort";$env:ALLOWED_ORIGINS=$origins;$env:INTERNAL_KEY=$relayKey
  $args=@('-Dcatalina.home="'+$TomcatHome+'"','-Dcatalina.base="'+$base+'"','-Dfile.encoding=UTF-8','-cp','"'+$TomcatHome+'\bin\bootstrap.jar;'+$TomcatHome+'\bin\tomcat-juli.jar"','org.apache.catalina.startup.Bootstrap','start')
  $proc=Start-Process "$jdk\bin\java.exe" -ArgumentList $args -WindowStyle Hidden -PassThru -RedirectStandardOutput "$base\logs\out.log" -RedirectStandardError "$base\logs\error.log"
  $pids+=$proc.Id
@@ -134,7 +137,8 @@ foreach($site in $names){
  }
  if(!$ready){throw "Website $site not ready. Read $run\$site\logs\error.log"}
  try {
- $catalog=@{shop='products'; platform='content'; news='articles'; feed='posts'}[$site]
+ if($site -eq 'platform'){continue}
+ $catalog=@{shop='products'; news='articles'; feed='posts'}[$site]
  $content=Read-LocalWebsite $port $catalog
  if(!$content.TrimStart().StartsWith('[')){throw "Expected a JSON array from /api/$catalog."}
  } catch {

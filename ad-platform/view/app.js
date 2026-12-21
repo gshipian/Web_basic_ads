@@ -58,6 +58,7 @@ async function openNewAd(button) {
  form('创建广告', fields, async ({catalog,...data})=>{
   await api('POST','ads',{...data,landing:new URL(data.landing).href,budget:Math.round(Number(data.budget)*100)});
  }, {
+  operation:'form-create-ad',
   intro:products.length ? '可以直接带入商城商品，也可以手动填写推广信息。' : '请手动填写要推广的商品信息和总预算。',
   label:'提交审核',message:'广告已提交审核',onSuccess:()=>load(),sections:adSections,
   review:data=>Site.reviewSummary([...adSummary(data),['总预算',money(Math.round(Number(data.budget)*100))]],reviewMessage),
@@ -92,6 +93,7 @@ function editAd(row) {
  form('修改广告',fields,async data=>{
   await api('PATCH','ads/'+row.id,{...data,landing:data.landing ? new URL(data.landing).href : originalLanding,starts:sqlDate(data.starts),ends:sqlDate(data.ends)});
  }, {
+  operation:'form-edit-ad',
   intro:'修改后的广告需要重新审核。', label:'保存并提交审核', message:'修改已保存，广告已重新提交审核',onSuccess:()=>load(),
   sections:[adSections[0],{label:'投放时间',fields:['starts','ends']}],
   review:data=>Site.reviewSummary([...adSummary({...data,landing:data.landing || resolvedLanding}),['开始时间',sqlDate(data.starts)],['结束时间',sqlDate(data.ends)]],reviewMessage)
@@ -103,6 +105,7 @@ function reviewAd(row) {
   {name:'reason',label:'审核说明',type:'textarea',rows:4,required:data=>data.approved === '-1',maxLength:500,count:true,
    placeholder:'驳回时请说明需修改的内容。',hint:'广告主可以在广告管理中查看。'}
  ], data=>api('PUT','ads/'+row.id+'/approval',data), {
+  operation:'form-review-ad',
   intro:`正在审核「${row.title}」，总预算 ${money(row.budget)}。`, label:'提交审核结果',message:'审核结果已保存',onSuccess:()=>load()
  });
 }
@@ -125,6 +128,7 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
     {name:'active',label:'展示状态',value:row.active,options:[{value:1,label:'启用'},{value:0,label:'停用'}],wide:true,
      hint:'停用后，这个广告位将暂停展示广告。'}
    ], data=>api('PUT','slots/'+encodeURIComponent(row.site),data), {
+    operation:'form-edit-slot',
     intro:'媒体网站 · '+siteName(row.site),message:'广告位设置已保存',onSuccess:()=>load()
    });
   });
@@ -135,6 +139,7 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
    {name:'role',label:'平台角色',options:[{value:'',label:'请选择角色'},{value:'merchant',label:'广告主'},
     {value:'publisher',label:'媒体方'},{value:'user',label:'普通用户'}]}
   ], data=>api('POST','members',data), {
+   operation:'form-add-member',
    label:'创建会员',message:'会员已创建',onSuccess:()=>load(),
    preview:'<p class="form-intro" data-role-description hidden></p>',
    onChange:({role},{element})=>{
@@ -146,7 +151,11 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
   document.querySelectorAll('[data-member]').forEach(button=>button.onclick=run(async()=>{await api('PATCH','members?username='+encodeURIComponent(button.dataset.member),{enabled:button.dataset.enabled});await load();}));
  }else if(tab==='profiles'){
   const rows=await api('GET','profiles');$('workspace').innerHTML=panel('浏览兴趣记录',table(['用户标识','兴趣分类','累计浏览次数','操作'],rows.map(row=>`<tr><td>${esc(row.who)}</td><td>${esc(row.category)}</td><td>${row.views}</td><td><button data-profile="${esc(row.who)}">清空档案</button></td></tr>`)));
-  document.querySelectorAll('[data-profile]').forEach(button=>button.onclick=run(async()=>{if(confirm('确认清空该用户的浏览兴趣？')){await api('DELETE','profiles?who='+encodeURIComponent(button.dataset.profile));await load();}}));
+  document.querySelectorAll('[data-profile]').forEach(button=>button.onclick=run(async()=>{
+   if (!Site.confirmOperation('确认清空该用户的浏览兴趣？', 'clear-profile')) return;
+   await api('DELETE','profiles?who='+encodeURIComponent(button.dataset.profile));
+   await load();
+  }));
  }
  if($('new-ad')) $('new-ad').onclick=run(event=>openNewAd(event.currentTarget));
  document.querySelectorAll('[data-review]').forEach(button=>button.onclick=()=>reviewAd(ads.find(row=>String(row.id)===button.dataset.review)));

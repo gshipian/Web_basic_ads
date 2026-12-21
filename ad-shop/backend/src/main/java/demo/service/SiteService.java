@@ -44,6 +44,10 @@ public final class SiteService implements AutoCloseable {
         createAccount(username, password, phone, "user");
     }
 
+    public boolean isCurrentAccount(String username, String phone, String role) throws Exception {
+        return dao.isEnabledAccount(username, phone, role);
+    }
+
     public void addMember(String username, String password, String phone, String role) throws Exception {
         if (!List.of("merchant", "publisher", "user").contains(role)) {
             throw new IllegalArgumentException("角色错误");
@@ -112,30 +116,30 @@ public final class SiteService implements AutoCloseable {
         AdService.event(dao, id, type.equals("click"));
     }
 
-    public List<Map<String, Object>> listContent() throws Exception {
-        return dao.listContent();
+    public List<Map<String, Object>> listContent(String owner) throws Exception {
+        return dao.listContent(owner);
     }
 
-    public byte[] findProductImage(String id) throws Exception {
-        return dao.findProductImage(id);
+    public byte[] findProductImage(String id, String owner) throws Exception {
+        return dao.findProductImage(id, owner);
     }
 
-    public Map<String, Object> findContent(String id) throws Exception {
-        return dao.findContent(id).stream().findFirst().orElse(null);
+    public Map<String, Object> findContent(String id, String owner) throws Exception {
+        return dao.findContent(id, owner).stream().findFirst().orElse(null);
     }
 
-    public void editContent(String id, String title, String category, String body, String active,
+    public boolean editContent(String id, String owner, String title, String category, String body, String active,
                             String price, String picture, boolean removeImage) throws Exception {
         byte[] image = productImage(picture);
-        dao.editContent(id, title, category, body, active, priceCents(price), image, removeImage && image == null);
+        return dao.editContent(id, owner, title, category, body, active, priceCents(price), image, removeImage && image == null);
     }
 
-    public void deleteContent(String id) throws Exception {
-        dao.deleteContent(id);
+    public boolean deleteContent(String id, String owner) throws Exception {
+        return dao.deleteContent(id, owner);
     }
 
-    public long addContent(String title, String category, String body, String price, String picture) throws Exception {
-        return dao.addContent(title, category, body, priceCents(price), productImage(picture));
+    public long addContent(String owner, String title, String category, String body, String price, String picture) throws Exception {
+        return dao.addContent(owner, title, category, body, priceCents(price), productImage(picture));
     }
 
     static Integer priceCents(String price) {

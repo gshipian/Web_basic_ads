@@ -59,23 +59,25 @@ class Visitor:
 
 def scenario(index,authenticated):
     client=Visitor()
-    product=(index%2)+1 if authenticated else (index%3)+1
-    category={1:'数码',2:'运动',3:'食品'}[product]
+    product=(index%2)+1
     for site in SITES:
         assert '<html' in client.request(site,'/').lower()
     assert len(client.request('shop','/api/products'))>=3
     if authenticated:
         client.login('user'+str(product))
-        client.request('shop','/api/browsing-events',{'product':product,'category':category})
+        client.request('shop','/api/browsing-events',{'product':product})
     else:
-        client.request('platform','/api/browsing-events?anonymous=1',{'product':product,'category':category})
+        client.request('shop','/api/browsing-events',{'product':product},status=403)
+        client.request('platform','/api/content',status=403)
+        client.request('platform','/api/ad-deliveries',{'site':'news'},status=403)
     for site in ['news','feed']:
-        target=site if authenticated else 'platform'
-        query='' if authenticated else '?anonymous=1'
-        ad=client.request(target,'/api/ad-deliveries'+query,{'site':site})
+        if not authenticated:
+            client.request(site,'/api/ad-deliveries',{'site':site},status=403)
+            continue
+        ad=client.request(site,'/api/ad-deliveries',{'site':site})
         assert str(ad['product'])==str(product),('interest leaked',index,product,ad)
         for event in ['impression','click','impression','click']:
-            client.request(target,f"/api/ad-deliveries/{ad['delivery']}/{event}"+query,method='PUT')
+            client.request(site,f"/api/ad-deliveries/{ad['delivery']}/{event}",method='PUT')
     return client.latencies
 
 def phase(users,authenticated):

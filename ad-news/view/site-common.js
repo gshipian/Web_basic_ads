@@ -3,10 +3,8 @@ window.Site = (() => {
   let config;
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  async function api(method, path, data, base = '') {
-    if (base && config?.user) base = '';
-    else if (base) path += (path.includes('?') ? '&' : '?') + 'anonymous=1';
-    const response = await fetch(base + '/api/' + path, {
+  async function api(method, path, data) {
+    const response = await fetch('/api/' + path, {
       credentials: 'include',
       method,
       ...(data != null ? {headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)} : {})
@@ -43,6 +41,117 @@ window.Site = (() => {
     ['家居', {key:'home', summary:'寻找收纳、布置和日常起居的灵感。'}]
   ]);
   const categories = [...sections.keys()];
+  const operationButtons = new Set([
+    'login','register','logout','clear-search','explore','read-latest','refresh',
+    'manage','create-ad','open-product-editor','new-content','new-ad','add-member'
+  ]);
+  const operationTabs = new Set(['overview','ads','slots','stats','members','profiles']);
+  const resourceButtons = {
+    product:'product-details', read:'read-content', rank:'ranking-content', edit:'edit-content',
+    delete:'delete-content', slot:'edit-slot', review:'review-ad', toggle:'toggle-ad', editAd:'edit-ad'
+  };
+  const operationSelectors = [
+    ['#personal-logout','logout'], ['.ad-cta','ad-details'], ['[data-member]','toggle-member'],
+    ['[data-profile]','clear-profile'], ['summary','toggle-preview'], ['[data-clear-draft]','clear-draft'],
+    ['[data-reveal]','reveal-password'], ['[data-preset]','budget-preset'], ['[data-back]','form-back'],
+    ['[data-cancel]','form-cancel'], ['[data-alternate]','form-alternate'], ['#dialog-close','dialog']
+  ];
+
+  function reportOperation(type, target, id) {
+    if (!config?.user) return;
+    const event = {type, target};
+    if (id != null && /^[1-9][0-9]{0,9}$/.test(String(id))) event.id = String(id);
+    // Navigation may start immediately after the click. Keep the report independent of UI state.
+    fetch('/api/ui-events', {
+      method:'POST', mode:'same-origin', credentials:'same-origin', keepalive:true,
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify(event)
+    }).catch(() => {});
+  }
+
+  function confirmOperation(message, target, id) {
+    const confirmed = window.confirm(message);
+    reportOperation(confirmed ? 'confirm' : 'cancel', target, id);
+    return confirmed;
+  }
+
+  function formOperation(form) {
+    return form?.dataset.operation || (form?.id === 'search-form' ? 'search' : 'form');
+  }
+
+  function recordClick(event) {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (event.target.matches('#dialog')) {
+      reportOperation('click', 'dialog');
+      return;
+    }
+    const control = event.target.closest('a[href], button, summary');
+    if (!control || control.disabled || (event.type === 'auxclick' && !control.matches('a[href]'))) return;
+    if (control.type === 'submit' && control.form) return;
+    if (control.matches('#categories a')) {
+      const key = sections.get(control.dataset.category)?.key;
+      reportOperation('click', key ? 'category-' + key : 'home');
+      return;
+    }
+    if (operationTabs.has(control.dataset.tab)) {
+      reportOperation('click', 'tab-' + control.dataset.tab);
+      return;
+    }
+    for (const [key, target] of Object.entries(resourceButtons)) {
+      if (control.dataset[key] != null) {
+        reportOperation('click', target, control.dataset[key]);
+        return;
+      }
+    }
+    const namedTarget = operationSelectors.find(([selector]) => control.matches(selector))?.[1];
+    const fallback = control.matches('a[href="/"]') ? 'home' : control.matches('a[href]') ? 'link' : 'button';
+    reportOperation('click', operationButtons.has(control.id) ? control.id : namedTarget || fallback);
+  }
+
+  function startOperationLogging() {
+    document.addEventListener('click', recordClick, true);
+    document.addEventListener('auxclick', event => {
+      if (event.button === 1) recordClick(event);
+    }, true);
+    document.addEventListener('submit', event => {
+      if (event.isTrusted) reportOperation('submit', formOperation(event.target));
+    }, true);
+    document.addEventListener('change', event => {
+      const control = event.target;
+      if (event.isTrusted && control.form && control.id !== 'search') {
+        reportOperation('change', formOperation(control.form));
+      }
+    }, true);
+    let lastSearchReport = -Infinity;
+    document.addEventListener('input', event => {
+      if (!event.isTrusted || event.target.id !== 'search') return;
+      const timestamp = performance.now();
+      if (timestamp - lastSearchReport > 1000) reportOperation('change', 'search');
+      lastSearchReport = timestamp;
+    }, true);
+    document.addEventListener('cancel', event => {
+      if (event.isTrusted && event.target.id === 'dialog') reportOperation('cancel', 'dialog');
+    }, true);
+    const lastScroll = new WeakMap();
+    document.addEventListener('scroll', event => {
+      const target = event.target;
+      if (!event.isTrusted || (target !== document && !(target instanceof Element))) return;
+      const timestamp = performance.now();
+      if (timestamp - (lastScroll.get(target) ?? -Infinity) > 1000) {
+        reportOperation('scroll', target.closest?.('#dialog') ? 'dialog' : 'page');
+      }
+      lastScroll.set(target, timestamp);
+    }, {capture:true, passive:true});
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) reportPageView();
+    });
+  }
+
+  function reportPageView() {
+    const key = new URLSearchParams(location.search).get('category');
+    const category = [...sections].find(([name, section]) => name === key || section.key === key)?.[1];
+    reportOperation('view', category ? 'category-' + category.key : 'home');
+  }
+
   const categoryOptions = value => value && !categories.includes(value) ? [value, ...categories] : categories;
   const phoneNumber = value => value.normalize('NFKC').replace(/[\s-]/g, '').replace(/^\+86/, '');
   const budgetField = {
@@ -234,7 +343,9 @@ window.Site = (() => {
   }
   function form(title, fields, submit, options = {}) {
     dialog(title, formMarkup('edit-form', fields, options));
-    bindForm($('edit-form'), fields, submit, options)();
+    const element = $('edit-form');
+    if (options.operation) element.dataset.operation = options.operation;
+    bindForm(element, fields, submit, options)();
   }
   function accountFields(create, username = '', admin = false) {
     const fields = [
@@ -261,6 +372,7 @@ window.Site = (() => {
         username = data.username;
       }
     }, {
+      operation:registering ? 'form-register' : 'form-login',
       intro:notice || (registering ? '注册后使用本站账号和密码登录。' : '请输入你在当前网站注册的账号和密码。'),
       label:registering ? '注册并登录' : '登录',pending:registering ? '正在注册…' : '正在登录…',
       onSuccess:()=>needsLogin ? accountForm(false, username, '注册成功，请输入密码登录。') : location.reload(),
@@ -279,6 +391,7 @@ window.Site = (() => {
     const options = {label:'登录',pending:'正在登录…',inline:true,onSuccess:()=>location.reload()};
     container.innerHTML = formMarkup('platform-login-form', fields, options);
     bindForm($('platform-login-form'), fields, login, options);
+    $('platform-login-form').dataset.operation = 'form-login';
   }
   function thumbnail(category) { return '/assets/' + (sections.get(category)?.key || 'general') + '.svg'; }
   function openCategory() {
@@ -313,6 +426,7 @@ window.Site = (() => {
   function body(item) { return !item.body || item.body === '课堂演示内容，点击了解详情。' ? (text[item.category] || '发现新的生活灵感，关注每一个值得记录的细节。') : item.body; }
   async function init() {
     config = await api('GET','session');
+    reportPageView();
     if ($('identity')) $('identity').textContent = config.user || '欢迎来访';
     for (const [id, registering] of [['login',false], ['register',true]]) {
       const button = $(id);
@@ -328,15 +442,16 @@ window.Site = (() => {
     return config;
   }
   async function ad(container, site) {
+    if (!config?.user) return;
     container.innerHTML = '<p class="muted">正在加载推荐…</p>';
-    const creative = await api('POST','ad-deliveries',{site},config.platform);
+    const creative = await api('POST','ad-deliveries',{site});
     if (!creative) {container.innerHTML='<p class="muted">暂时没有可展示的广告</p>';return;}
     container.innerHTML=`<div class="ad-label">广告 · 为你精选</div><img class="ad-picture" src="${thumbnail(creative.category)}" alt="${escape(creative.category)}商品插图"><div class="ad-copy"><span class="category">${escape(creative.category)}</span><h3>${escape(creative.title)}</h3><p>发现与你的兴趣相遇的好物。</p><button class="ad-cta">了解详情</button></div>`;
     container.querySelector('button').onclick=run(async()=>{
-      await api('PUT','ad-deliveries/'+creative.delivery+'/click',null,config.platform);
+      await api('PUT','ad-deliveries/'+creative.delivery+'/click');
       location.href=creative.landing;
     });
-    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();api('PUT','ad-deliveries/'+creative.delivery+'/impression',null,config.platform).catch(e=>toast(e.message));}});
+    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();api('PUT','ad-deliveries/'+creative.delivery+'/impression').catch(e=>toast(e.message));}});
     observer.observe(container);
   }
   function bindSearch(render) {
@@ -352,7 +467,8 @@ window.Site = (() => {
   function reviewSummary(rows, message) {
     return `<h3>核对投放信息</h3><dl>${rows.map(([label, value])=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl><p>${escape(message)}</p>`;
   }
-  function contentManager(items, reload, copy) {
+  async function contentManager(reload, copy) {
+    const items = await api('GET', catalog() + '?manage=1');
     const draftKey = `editor-draft:${config.site}:${config.user}`;
     function edit(item) {
       const original = {title:item ? copy.title?.(item) || item.title : '', category:item?.category || '', body:item ? body(item) : ''};
@@ -381,6 +497,7 @@ window.Site = (() => {
         } else { await api('POST',catalog(),data); }
         if (!item) { try { sessionStorage.removeItem(draftKey); } catch {} }
       }, {
+        operation:item ? 'form-edit-content' : 'form-create-content',
         label:item ? '保存修改' : copy.publish, message:item ? '修改已保存' : copy.success,
         onSuccess:reload, onCancel:()=>{ list(); $('new-content').focus(); },
         preview:`${draftBar}<details class="editor-preview"><summary>${escape(copy.noun)}预览</summary><div class="preview-content"><span class="category" data-preview-category></span><strong data-preview-title></strong><p data-preview-body></p></div></details>`,
@@ -392,7 +509,7 @@ window.Site = (() => {
           const status = element.querySelector('[data-draft-status]');
           const clear = element.querySelector('[data-clear-draft]');
           clear.onclick = () => {
-            if (!confirm('放弃这份草稿？')) return;
+            if (!confirmOperation('放弃这份草稿？', 'clear-draft')) return;
             for (const field of fields) input(field.name).value = '';
             input('title').focus();
             input('title').dispatchEvent(new Event('input', {bubbles:true}));
@@ -414,7 +531,7 @@ window.Site = (() => {
       $('new-content').onclick=()=>edit();
       $('dialog-body').querySelectorAll('[data-edit]').forEach(button=>button.onclick=()=>edit(items.find(item=>String(item.id) === button.dataset.edit)));
       $('dialog-body').querySelectorAll('[data-delete]').forEach(button=>button.onclick=run(async()=>{
-        if (!confirm(`确认删除这条${copy.noun}？`)) return;
+        if (!confirmOperation(`确认删除这条${copy.noun}？`, 'delete-content', button.dataset.delete)) return;
         await api('DELETE',catalog()+'/'+button.dataset.delete);
         close();
         await reload();
@@ -422,5 +539,8 @@ window.Site = (() => {
     }
     list();
   }
-  return {$, escape, api, toast, run, init, form, dialog, close, thumbnail, body, ad, contentManager, bindSearch, mountLogin, accountFields, categoryOptions, openCategory, budgetField, reviewSummary, get config(){return config;}};
+  startOperationLogging();
+  return {$, escape, api, toast, run, init, form, dialog, close, thumbnail, body, ad, contentManager,
+    bindSearch, mountLogin, accountFields, categoryOptions, openCategory, budgetField, reviewSummary,
+    confirmOperation, reportOperation, get config(){return config;}};
 })();

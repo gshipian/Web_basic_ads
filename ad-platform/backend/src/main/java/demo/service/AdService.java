@@ -36,15 +36,19 @@ final class AdService {
         String reason = rank >= 100000 ? "最近浏览商品" : rank > 0 ? "兴趣分类匹配" : "通用广告";
         String id = UUID.randomUUID().toString();
         dao.insertDelivery(id, best.get("id"), site, who, reason);
-        best.put("delivery", id);
-        best.put("reason", reason);
-        return best;
+        var creative = new LinkedHashMap<String, Object>();
+        for (String field : List.of("id", "title", "category", "product", "landing")) {
+            creative.put(field, best.get(field));
+        }
+        creative.put("delivery", id);
+        creative.put("reason", reason);
+        return creative;
     }
 
-    static void event(SiteDao dao, String id, boolean click) throws Exception {
-        dao.inTransaction(() -> {
-            var rows = dao.lockDelivery(id);
-            if (rows.isEmpty()) throw new IllegalArgumentException("无效分发记录");
+    static boolean event(SiteDao dao, String id, String who, String site, boolean click) throws Exception {
+        return dao.inTransaction(() -> {
+            var rows = dao.lockDelivery(id, who, site);
+            if (rows.isEmpty()) return false;
             var delivery = rows.get(0);
             String flag = click ? "clicked" : "seen";
             int price = click ? 10 : 1;
@@ -55,7 +59,7 @@ final class AdService {
                 dao.markDelivery(id, click, charge);
                 dao.addSpend(delivery.get("ad_id"), charge);
             }
-            return null;
+            return true;
         });
     }
 }

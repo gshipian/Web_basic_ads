@@ -9,7 +9,12 @@
 }
 {$PLATFORM_DOMAIN} {
  handle /api/* {
-  reverse_proxy platform:8080
+  reverse_proxy platform:8080 {
+   header_up -X-Key
+   header_up -X-Site
+   header_up -X-Phone
+   header_up -X-Shop-Account
+  }
  }
  handle {
   root * /srv/platform

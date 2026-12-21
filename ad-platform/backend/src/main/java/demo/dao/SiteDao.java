@@ -60,6 +60,12 @@ public final class SiteDao implements AutoCloseable {
                 "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
     }
 
+    public boolean isEnabledAccount(String username, String phone, String role) throws Exception {
+        return !Database.query(connection,
+                "SELECT 1 FROM users WHERE username=? AND phone=? AND role=? AND enabled=1",
+                username, phone, role).isEmpty();
+    }
+
     public long recordBrowse(String who, String product, String category) throws Exception {
         return Database.insert(connection,
                 "INSERT INTO events(who,product,category) VALUES(?,?,?)", who, product, category);
@@ -80,9 +86,14 @@ public final class SiteDao implements AutoCloseable {
                 id, username, role);
     }
 
-    public List<Map<String, Object>> findMerchantByPhone(String phone) throws Exception {
+    public List<Map<String, Object>> findLinkedAdvertiser(String shopAccount) throws Exception {
         return Database.query(connection,
-                "SELECT username FROM users WHERE phone=? AND role='merchant' AND enabled=1", phone);
+                "SELECT platform_user FROM shop_advertisers WHERE shop_user=?", shopAccount);
+    }
+
+    public boolean isEnabledMerchant(String username) throws Exception {
+        return !Database.query(connection,
+                "SELECT 1 FROM users WHERE username=? AND role='merchant' AND enabled=1", username).isEmpty();
     }
 
     public long insertAd(String owner, String title, String category, String product, String landing, int budget) throws Exception {
@@ -160,14 +171,15 @@ public final class SiteDao implements AutoCloseable {
                 "INSERT INTO deliveries(id,ad_id,site,who,reason) VALUES(?,?,?,?,?)", id, adId, site, who, reason);
     }
 
-    public List<Map<String, Object>> findDelivery(String id, String who) throws Exception {
+    public List<Map<String, Object>> findDelivery(String id, String who, String site) throws Exception {
         return Database.query(connection,
-                "SELECT id,ad_id,site,reason,seen,clicked FROM deliveries WHERE id=? AND who=?", id, who);
+                "SELECT id,ad_id,site,reason,seen,clicked FROM deliveries WHERE id=? AND who=? AND site=?", id, who, site);
     }
 
-    public List<Map<String, Object>> lockDelivery(String id) throws Exception {
+    public List<Map<String, Object>> lockDelivery(String id, String who, String site) throws Exception {
         return Database.query(connection,
-                "SELECT d.*,a.budget,a.spent FROM deliveries d JOIN ads a ON a.id=d.ad_id WHERE d.id=? FOR UPDATE", id);
+                "SELECT d.*,a.budget,a.spent FROM deliveries d JOIN ads a ON a.id=d.ad_id "
+                        + "WHERE d.id=? AND d.who=? AND d.site=? FOR UPDATE", id, who, site);
     }
 
     public void addSpend(Object adId, int charge) throws Exception {
