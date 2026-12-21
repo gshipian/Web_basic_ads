@@ -1,3 +1,5 @@
 .env
 *.tar
 .local/
+__pycache__/
+*.py[cod]

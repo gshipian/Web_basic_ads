@@ -2,6 +2,20 @@ param([string]$TomcatHome='', [switch]$KeepAlive, [int]$BasePort=19100,
       [int]$DatabasePort=33317, [string]$RunDirectory='')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
+
+# Keep new databases out of Temp and away from the project path, which may contain non-ASCII characters.
+$runtimeRoot=Join-Path $env:LOCALAPPDATA 'WebBasicAds'
+function Get-DefaultRunDirectory([string]$Name){
+ $persistent=Join-Path $runtimeRoot $Name
+ $legacy=Join-Path $env:TEMP $Name
+ $legacyData=Join-Path $legacy 'mysql'
+ if(!(Test-Path -LiteralPath $persistent) -and (Test-Path -LiteralPath $legacyData -PathType Container)){
+  if(Get-ChildItem -LiteralPath $legacyData -File -Recurse -Force | Select-Object -First 1){
+   return $legacy
+  }
+ }
+ return $persistent
+}
 function Test-LocalPortAvailable([int]$Candidate){
  $probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Candidate)
  try{
@@ -24,11 +38,11 @@ if(!$PSBoundParameters.ContainsKey('BasePort') -and !$PSBoundParameters.Contains
   if($BasePort -gt 65532 -or $DatabasePort -gt 65535){throw 'No free local port group found. Choose -BasePort and -DatabasePort explicitly.'}
  }
  if($moved){
-  $RunDirectory=Join-Path $env:TEMP "ad-demo-local-$BasePort-$DatabasePort"
+  $RunDirectory=Get-DefaultRunDirectory "ad-demo-local-$BasePort-$DatabasePort"
   Write-Output "Default ports are occupied. Using website ports $BasePort-$($BasePort+3), database port $DatabasePort, and a separate local run directory."
  }
 }
-$run=if($RunDirectory){$RunDirectory}else{Join-Path $env:TEMP 'ad-demo-local'}
+$run=if($RunDirectory){$RunDirectory}else{Get-DefaultRunDirectory 'ad-demo-local'}
 foreach($checkPort in @($DatabasePort,$BasePort,($BasePort+1),($BasePort+2),($BasePort+3))){
  if(!(Test-LocalPortAvailable $checkPort)){throw "Port $checkPort is already in use. Stop the previous local instance or choose different ports."}
 }
@@ -38,19 +52,30 @@ $jdk=Join-Path $root '.tools\jdk21\jdk-21.0.12.1+1'
 $mysql='C:\Program Files\MySQL\MySQL Server 8.0\bin'
 New-Item -ItemType Directory -Force $run | Out-Null
 $dbdata=Join-Path $run 'mysql'
-if(!(Test-Path "$dbdata\auto.cnf")){
+$systemTables=Join-Path $dbdata 'mysql.ibd'
+if(!(Test-Path -LiteralPath $systemTables -PathType Leaf)){
+ if((Test-Path -LiteralPath (Join-Path $run 'initialized')) -or
+    ((Test-Path -LiteralPath $dbdata) -and (Get-ChildItem -LiteralPath $dbdata -Force | Select-Object -First 1))){
+  throw "MySQL data directory is incomplete: $dbdata. Existing files were kept. Select a new -RunDirectory or restore the database from backup."
+ }
  New-Item -ItemType Directory -Force $dbdata | Out-Null
  $ErrorActionPreference='Continue'
  & "$mysql\mysqld.exe" --no-defaults --initialize-insecure "--basedir=$(Split-Path $mysql)" "--datadir=$dbdata" --console 2> "$run\mysql-init.log"
  $ErrorActionPreference='Stop'
- if($LASTEXITCODE -ne 0){throw 'MySQL initialization failed'}
+ if($LASTEXITCODE -ne 0){throw "MySQL initialization failed. Read $run\mysql-init.log"}
 }
 $db=Start-Process "$mysql\mysqld.exe" -ArgumentList @('--no-defaults',('"--basedir='+ (Split-Path $mysql)+'"'),('"--datadir='+$dbdata+'"'),"--port=$DatabasePort",'--bind-address=127.0.0.1','--mysqlx=OFF','--console') -WindowStyle Hidden -PassThru -RedirectStandardOutput "$run\mysql-out.log" -RedirectStandardError "$run\mysql-error.log"
 $pids=@($db.Id)
 $ErrorActionPreference='Continue'
-for($i=0;$i -lt 30;$i++){& "$mysql\mysqladmin.exe" --no-defaults '--host=127.0.0.1' "--port=$DatabasePort" '--user=root' '--connect-timeout=2' ping 2>$null | Out-Null;if($LASTEXITCODE -eq 0){break};Start-Sleep -Milliseconds 500}
+$dbReady=$false
+for($i=0;$i -lt 30;$i++){
+ if($db.HasExited){break}
+ & "$mysql\mysqladmin.exe" --no-defaults '--host=127.0.0.1' "--port=$DatabasePort" '--user=root' '--connect-timeout=2' ping 2>$null | Out-Null
+ if($LASTEXITCODE -eq 0){$dbReady=$true;break}
+ Start-Sleep -Milliseconds 500
+}
 $ErrorActionPreference='Stop'
-if($LASTEXITCODE -ne 0){throw "Local MySQL is not reachable. Read $run\mysql-error.log"}
+if(!$dbReady){throw "Local MySQL is not reachable. Read $run\mysql-error.log"}
 function Invoke-LocalSqlFile([string]$FileName){
  $sql=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $FileName))
  $pi=[Diagnostics.ProcessStartInfo]::new("$mysql\mysql.exe","--no-defaults --default-character-set=utf8mb4 --host=127.0.0.1 --port=$DatabasePort --user=root");$pi.UseShellExecute=$false;$pi.RedirectStandardInput=$true;$pi.CreateNoWindow=$true
@@ -125,6 +150,7 @@ foreach($site in $names){
  $pids+=$proc.Id
 }
 $pids | ConvertTo-Json | Set-Content "$run\pids.json"
+Write-Output "Local run directory: $run"
 Write-Output "Local websites starting: http://127.0.0.1:$BasePort through $($BasePort+3)"
 foreach($site in $names){
  $port=$BasePort+[Array]::IndexOf($names,$site);$ready=$false

@@ -1,9 +1,10 @@
 param(
- [string]$RunDirectory=(Join-Path $env:TEMP 'ad-demo-local'),
+ [string]$RunDirectory='',
  [switch]$All,
  [switch]$WhatIf
 )
 $ErrorActionPreference='Stop'
+$runtimeRoot=Join-Path $env:LOCALAPPDATA 'WebBasicAds'
 
 if($All -and $PSBoundParameters.ContainsKey('RunDirectory')){
  throw 'Use either -All or -RunDirectory.'
@@ -23,14 +24,22 @@ function Test-RunDirectory([string]$Path){
 }
 
 if($All){
- $directories=@(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'ad-demo-*' |
+ $searchRoots=@($runtimeRoot,$env:TEMP) | Where-Object {Test-Path -LiteralPath $_ -PathType Container}
+ $directories=@(Get-ChildItem -LiteralPath $searchRoots -Directory -Filter 'ad-demo-*' |
   Where-Object {Test-RunDirectory $_.FullName} | ForEach-Object FullName)
 }else{
+ if(!$RunDirectory){
+  $RunDirectory=Join-Path $runtimeRoot 'ad-demo-local'
+  $legacy=Join-Path $env:TEMP 'ad-demo-local'
+  if(!(Test-Path -LiteralPath $RunDirectory) -and (Test-Path -LiteralPath $legacy)){
+   $RunDirectory=$legacy
+  }
+ }
  $resolved=Resolve-Path -LiteralPath $RunDirectory -ErrorAction SilentlyContinue
  if(!$resolved){throw "Local run directory not found: $RunDirectory"}
  $directories=@($resolved.ProviderPath)
 }
-if(!$directories.Count){Write-Output "No project run directories found in $env:TEMP.";return}
+if(!$directories.Count){Write-Output 'No project run directories found.';return}
 
 try{
  $processes=@(Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='mysqld.exe'" -ErrorAction Stop)
