@@ -1,1 +1,6 @@
 backend/target/
+/deploy/.env
+/deploy/runtime/
+/deploy/backups/
+/deploy/*.tar
+/deploy/*.tar.gz

@@ -3,3 +3,8 @@
 .local/
 __pycache__/
 *.py[cod]
+/independent-packages/
+
+/quick*/**/*.zip
+/quick*/**/*.diff
+/quick*/SHA256SUMS.txt

@@ -1,0 +1,8 @@
+backend/target/
+.git/
+deploy/.env
+deploy/runtime/
+deploy/backups/
+deploy/*.tar
+deploy/*.tar.gz
+**/__pycache__/

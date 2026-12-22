@@ -1,0 +1,79 @@
+server {
+    listen 80;
+    server_name ${SITE_DOMAIN};
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        try_files $uri =404;
+    }
+    location / { return 301 https://${SITE_DOMAIN}$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name ${SITE_DOMAIN};
+    ssl_certificate /etc/letsencrypt/live/${SITE_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${SITE_DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    root /usr/share/nginx/html;
+    index index.html;
+    # Servlet currently permits a 2 MiB JSON body.
+    client_max_body_size 2m;
+
+    location ^~ /api/ {
+        # Browser login remains the existing Servlet Session. The outer
+        # demo password protects the publicly known seed accounts.
+        limit_except OPTIONS {
+            auth_basic "Restricted demo";
+            auth_basic_user_file /etc/nginx/auth/htpasswd;
+        }
+        proxy_pass http://app:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Authorization "";
+        # A public client never forwards trusted server identity headers.
+        proxy_set_header X-Key "";
+        proxy_set_header X-Site "";
+        proxy_set_header X-Phone "";
+        proxy_set_header X-Shop-Account "";
+        proxy_set_header X-Ad-Guest "";
+        proxy_cookie_flags JSESSIONID secure httponly samesite=lax;
+        proxy_cache off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+    }
+
+    # Only existing peer API resources are routed; Tomcat still verifies
+    # the shared key, source site, resource, method and account permissions.
+    location ~ "^/_internal/api/(browsing-events|shop-advertisers|ads|ad-deliveries(?:/[0-9a-fA-F-]{36}(?:/(?:impression|click))?)?)$" {
+        allow ${PEER_SHOP_IP};
+        allow ${PEER_NEWS_IP};
+        allow ${PEER_FEED_IP};
+        deny all;
+        if ($http_origin != "") { return 403; }
+        if ($http_x_key = "") { return 403; }
+        rewrite ^/_internal(/api/.*)$ $1 break;
+        proxy_pass http://app:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        # Keep the authenticated relay's original X-* and Origin headers.
+        proxy_hide_header Set-Cookie;
+        proxy_cache off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+    }
+    location /_internal/ { return 404; }
+
+    location / {
+        auth_basic "Restricted demo";
+        auth_basic_user_file /etc/nginx/auth/htpasswd;
+        # The static server bypasses the existing Java cache Filter.
+        add_header Cache-Control "no-cache, max-age=0, must-revalidate" always;
+        try_files $uri $uri/ =404;
+    }
+}
