@@ -6,7 +6,7 @@ import java.util.*;
 final class AdService {
     static Map<String, Object> select(SiteDao dao, String who, String site) throws Exception {
         var ads = dao.eligibleAds();
-        var history = dao.recentHistory(who);
+        List<Map<String, Object>> history = who.startsWith("guest:") ? List.of() : dao.recentHistory(who);
         var scores = new LinkedHashMap<String, Integer>();
         for (var event : history) scores.merge(event.get("category").toString(), 1, Integer::sum);
 

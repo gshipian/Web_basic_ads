@@ -71,6 +71,37 @@ def rest_contract():
  anon.call('platform','ad?site=news',expect=404)
 check('HTTP methods, CORS preflight and removed action route',rest_contract)
 check('admin login',lambda:admin.login('admin'))
+def general_ads():
+ from collections import Counter
+ fresh=Client()
+ for site in ('news','feed'):
+  counts=Counter(fresh.deliver(site)['category'] for _ in range(100))
+  assert len(counts)==3 and min(counts.values())>0,counts
+  print('GUEST_RANDOM',site,dict(counts),flush=True)
+  token=fresh.deliver(site)['delivery']
+  other=Client();other.deliver(site)
+  other.report(token,'view',via=site,expect=404)
+  fresh.call(site,'ad-deliveries/'+token,expect=403)
+  fresh.report(token,'view',via=site)
+  fresh.report(token,'view',via=site)
+  assert fresh.call(site,'session')['user']==''
+  fresh.call(site,'ui-events',{'type':'view','target':'home'},403)
+ assert not admin.call('platform','profiles')
+check('anonymous random ads on both media; session isolation; no interest profile',general_ads)
+def signed_general_ads():
+ from collections import Counter
+ fresh=Client();tag=uuid.uuid4().hex[:8]
+ for site in ('news','feed'):
+  fresh.register(site,'general-'+tag,'199'+str(randbelow(100_000_000)).zfill(8),'password123')
+  fresh.login('general-'+tag,site,'password123')
+  counts=Counter()
+  for _ in range(100):
+   ad=fresh.deliver(site)
+   assert ad['reason']=='通用广告'
+   counts[ad['category']]+=1
+  assert len(counts)==3,counts
+  print('LOGIN_RANDOM',site,dict(counts),flush=True)
+check('signed-in users without interests receive all three generic ad categories',signed_general_ads)
 check('incorrect password rejected',lambda:Client().call('platform','session',{'username':'admin','password':'wrong'},403))
 check('anonymous administration rejected',lambda:anon.call('platform','members',expect=403))
 def guest_permissions():
@@ -88,8 +119,14 @@ def guest_permissions():
  for site in ('shop','platform'):
   anon.call(site,'browsing-events',{'product':1,'category':'数码'},403)
   anon.call(site,'ads',{},403)
- for site in ('news','feed','platform'):
-  anon.deliver('news',via=site,expect=403)
+ anon.deliver('news',via='platform',expect=403)
+ for site in ('news','feed'):
+  ad=anon.deliver(site,via=site)
+  assert ad['reason']=='通用广告'
+  anon.call(site,'ad-deliveries/'+ad['delivery'],expect=403)
+  Client().report(ad['delivery'],'view',via=site,expect=403)
+  anon.report(ad['delivery'],'view',via=site)
+  anon.report(ad['delivery'],'view',via=site)
 check('guests see only published storefront/media content and no platform business data',guest_permissions)
 def test_number():
  return f'199{randbelow(100_000_000):08d}'
@@ -123,7 +160,11 @@ def registration_rules():
   name='registration-'+token
   client.call(site,'accounts',{'username':name,'password':'password123'},400)
   client.register(site,name,'12345','password123',400)
-  client.register(site,name,phone,'password123',role='admin')
+  if site=='shop':
+   client.register(site,name,phone,'password123',400,role='admin',confirmPassword='password123')
+   client.register(site,name,phone,'password123')
+  else:
+   client.register(site,name,phone,'password123',role='admin')
   client.register(site,name+'-other','+86 '+phone,'password123',409)
   client.register(site,name,test_number(),'password123',409)
   client.login(name,site,'password123')
@@ -159,12 +200,34 @@ def submit():
  ads=merchant.call('platform','ads');ad=next(x for x in ads if x['title']==title);aid=ad['id']
  reader.call('shop','browsing-events',{'product':product});assert reader.deliver('news')['id']!=aid
  admin.call('platform',f'ads/{aid}/approval',{'approved':1,'reason':'联调通过'},method='PUT');chosen=reader.deliver('news');assert chosen['id']==aid
+ assert reader.deliver('feed')['id']==aid
  merchant.call('platform',f'ads/{aid}/status',{'active':0},method='PUT');assert reader.deliver('news')['id']!=aid
  merchant.call('platform',f'ads/{aid}/status',{'active':1},method='PUT')
  for typ in ['view','click']:reader.report(chosen['delivery'],typ)
  assert reader.deliver('news')['id']!=aid
  assert next(x for x in merchant.call('platform','ads') if x['id']==aid)['spent']==11
 check('shop submits -> admin reviews -> pause/resume -> budget exhausted',submit)
+def eligibility():
+ title='Eligibility-'+uuid.uuid4().hex[:8]
+ product=merchant.call('shop','products',{'title':title,'category':'Furniture','price':'88.50'})['id']
+ assert anon.call('shop',f'products/{product}')['price_cents']==8850
+ merchant.call('shop','ads',{'title':title,'product':product,'budget':500})
+ aid=next(x['id'] for x in merchant.call('platform','ads') if x['title']==title)
+ reader.call('shop','browsing-events',{'product':product})
+ def verify(expected):
+  for site in ('news','feed'):
+   ad=reader.deliver(site)
+   assert (ad['id']==aid)==expected,(site,ad,expected)
+ def review(status):
+  admin.call('platform',f'ads/{aid}/approval',{'approved':status},method='PUT')
+ verify(False);review(-1);verify(False);review(1);verify(True)
+ for dates in ({'starts':'2029-01-01 00:00:00','ends':'2030-01-01 00:00:00'},{'starts':'2020-01-01 00:00:00','ends':'2021-01-01 00:00:00'},{'starts':'2020-01-01 00:00:00','ends':'2030-01-01 00:00:00'}):
+  merchant.call('platform',f'ads/{aid}',dates,method='PATCH')
+  review(1);verify(dates['ends']=='2030-01-01 00:00:00' and dates['starts']=='2020-01-01 00:00:00')
+ merchant.call('platform',f'ads/{aid}/status',{'active':0},method='PUT');verify(False)
+ merchant.call('platform',f'ads/{aid}/status',{'active':1},method='PUT');verify(True)
+ merchant.call('platform',f'ads/{aid}/status',{'active':0},method='PUT')
+check('new category, rejection, schedule, pause and resume on both media',eligibility)
 def product_resource():
  product=merchant.call('shop','products',{'title':'REST test product','category':'家居','body':'fixture','price':'12.50'})
  path=f"products/{product['id']}"
@@ -276,7 +339,7 @@ def account_isolation():
  assert a.call('news','session')['user']==''
  assert a.call('shop','session')['user']==name
  assert a.call('feed','session')['user']=='feed-user1'
- a.deliver('news',via='news',expect=403)
+ assert a.deliver('news',via='news')['reason']=='通用广告'
  a.call('platform','ad-deliveries?anonymous=1',{'site':'news'},403)
 check('same username with different phones stays isolated; logout affects only the current site',account_isolation)
 def trusted_identity():

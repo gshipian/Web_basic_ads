@@ -38,6 +38,7 @@ services:
       PLATFORM_URL: https://${PLATFORM_DOMAIN}
       SHOP_URL: https://${SHOP_DOMAIN}
       PLATFORM_INTERNAL: http://platform:8080
+      SHOP_INTERNAL: http://shop:8080
       PUBLIC_URL: https://${PLATFORM_DOMAIN}
       ALLOWED_ORIGINS: https://${SHOP_DOMAIN},https://${PLATFORM_DOMAIN},https://${NEWS_DOMAIN},https://${FEED_DOMAIN}
       INTERNAL_KEY: ${INTERNAL_KEY}

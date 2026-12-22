@@ -90,6 +90,58 @@ public final class SiteService implements AutoCloseable {
                 .orElseThrow(() -> new SecurityException("该商城账号尚未关联平台广告商"));
     }
 
+    public void linkAdvertiser(String shopAccount,String phone,String username,String password) throws Exception {
+        if (shopAccount==null || shopAccount.isBlank()) throw new SecurityException("缺少商城商家身份");
+        var account=login(username,password);
+        if (!"merchant".equals(account.get("role")) || !normalizePhone(phone).equals(account.get("phone")))
+            throw new SecurityException("须使用已授权且绑定相同手机号的广告商账号");
+        String platformAccount=account.get("username").toString();
+        var existing=dao.findLinkedAdvertiser(shopAccount);
+        if (!existing.isEmpty()) {
+            if (platformAccount.equals(existing.get(0).get("platform_user"))) return;
+            throw new SecurityException("商城账号已关联其他广告商，不允许自行更换");
+        }
+        if (!dao.findLinkedShop(platformAccount).isEmpty()) throw new SecurityException("广告商已关联其他商城账号");
+        dao.insertAdvertiserLink(shopAccount,platformAccount);
+    }
+
+    public String linkedShop(String platformAccount) throws Exception {
+        return dao.findLinkedShop(platformAccount).stream().map(row->row.get("shop_user").toString()).findFirst().orElse(null);
+    }
+
+    /** Direct ad submissions require an explicit link to a currently enabled shop merchant. */
+    public void requireLinkedShopAuthorization(String platformAccount) throws Exception {
+        String shopAccount = linkedShop(platformAccount);
+        if (shopAccount == null || shopAccount.isBlank())
+            throw new SecurityException("请先关联电商平台商家账户");
+
+        String shop = System.getenv().getOrDefault("SHOP_INTERNAL", System.getenv("SHOP_URL"));
+        String key = System.getenv("INTERNAL_KEY");
+        if (shop == null || shop.isBlank() || key == null || key.isBlank())
+            throw new SecurityException("暂时无法核验关联商家身份");
+        var request = java.net.http.HttpRequest.newBuilder(URI.create(shop + "/api/shop-advertiser-authorization"))
+                .timeout(java.time.Duration.ofSeconds(5)).header("X-Key", key)
+                .header("X-Site", "platform")
+                .header("X-Shop-Account", java.net.URLEncoder.encode(shopAccount, StandardCharsets.UTF_8))
+                .GET().build();
+        try {
+            var response = ShopVerifier.CLIENT.send(request, java.net.http.HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() == 403)
+                throw new SecurityException("关联的电商商家未启用或不具有商家权限");
+            if (response.statusCode() != 204)
+                throw new SecurityException("暂时无法核验关联商家身份");
+        } catch (java.io.IOException unavailable) {
+            throw new SecurityException("暂时无法核验关联商家身份");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SecurityException("暂时无法核验关联商家身份");
+        }
+    }
+
+    private static final class ShopVerifier {
+        private static final java.net.http.HttpClient CLIENT = java.net.http.HttpClient.newHttpClient();
+    }
+
     public long submitAd(String owner, String title, String category, String product,
                          String landing, String budgetValue) throws Exception {
         if (!dao.isEnabledMerchant(owner)) throw new SecurityException("需要已启用的平台广告商账号");
@@ -183,6 +235,10 @@ public final class SiteService implements AutoCloseable {
 
     public List<Map<String, Object>> listMembers() throws Exception {
         return dao.listMembers();
+    }
+
+    public void authorizeMerchant(String username) throws Exception {
+        if (!dao.authorizeMerchant(username)) throw new IllegalArgumentException("只能授权启用的普通平台账户");
     }
 
     public void toggleMember(String username, String enabled) throws Exception {

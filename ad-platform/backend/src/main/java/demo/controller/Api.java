@@ -22,10 +22,10 @@ public class Api extends HttpServlet {
     private static final int MAX_BODY = 2 * 1024 * 1024;
     private final String site = System.getenv("SITE");
     private final String platform = System.getenv("PLATFORM_URL");
-    private final String internalKey = System.getenv("INTERNAL_KEY");
+    private static final String internalKey = System.getenv("INTERNAL_KEY");
     private final String identityKey = Objects.toString(System.getenv("AD_IDENTITY_KEY"), internalKey);
-    private final String publicUrl = System.getenv("PUBLIC_URL");
-    private final Set<String> origins = new HashSet<>(Arrays.asList(
+    private static final String publicUrl = System.getenv("PUBLIC_URL");
+    private static final Set<String> origins = new HashSet<>(Arrays.asList(
             Objects.toString(System.getenv("ALLOWED_ORIGINS"), "").split(",")));
 
     private enum Resource {
@@ -46,7 +46,9 @@ public class Api extends HttpServlet {
         SLOT("/slots/[A-Za-z0-9-]+", "PUT"),
         MEMBERS("/members", "GET, POST, PATCH"),
         PROFILES("/profiles", "GET, DELETE"),
-        STATS("/stats", "GET");
+        STATS("/stats", "GET"),
+        ADVERTISER_LINK("/shop-advertisers", "POST"),
+        MERCHANT_AUTHORIZATION("/members/merchant-authorization", "PUT");
 
         private final Pattern path;
         private final String methods;
@@ -61,18 +63,30 @@ public class Api extends HttpServlet {
         }
     }
 
-    @Override
-    protected void service(HttpServletRequest q, HttpServletResponse r) throws IOException {
+    /** Shared by the authorization filter and the Servlet, including rejection responses. */
+    public static void prepareResponse(HttpServletRequest q, HttpServletResponse r) {
         r.setCharacterEncoding(StandardCharsets.UTF_8.name());
         r.setHeader("Cache-Control", "no-store");
         r.setHeader("Vary", "Origin");
+        String origin = q.getHeader("Origin");
+        if (origin != null) {
+            if (!origins.contains(origin)) throw new SecurityException("来源未授权");
+            r.setHeader("Access-Control-Allow-Origin", origin);
+            r.setHeader("Access-Control-Allow-Credentials", "true");
+        }
+    }
+
+    /** Uses the Servlet's exact relay-authentication rules; spoofed headers throw. */
+    public static boolean authenticatedShopAdRelay(HttpServletRequest q) {
+        String source = forwardedSite(q, Resource.ADS);
+        if (source == null) requireSameSite(q);
+        return "shop".equals(source);
+    }
+
+    @Override
+    protected void service(HttpServletRequest q, HttpServletResponse r) throws IOException {
         try {
-            String origin = q.getHeader("Origin");
-            if (origin != null) {
-                if (!origins.contains(origin)) throw new SecurityException("来源未授权");
-                r.setHeader("Access-Control-Allow-Origin", origin);
-                r.setHeader("Access-Control-Allow-Credentials", "true");
-            }
+            prepareResponse(q, r);
 
             String method = q.getMethod();
             String path = Objects.toString(q.getPathInfo(), "");
@@ -165,7 +179,7 @@ public class Api extends HttpServlet {
                 json(r, 200, existing(data.findContent(id)));
             }
 
-            case BROWSING, DELIVERIES, DELIVERY, DELIVERY_EVENT, ADS, AD, AD_APPROVAL, AD_STATUS, SLOTS, SLOT, MEMBERS, PROFILES, STATS ->
+            case BROWSING, DELIVERIES, DELIVERY, DELIVERY_EVENT, ADS, AD, AD_APPROVAL, AD_STATUS, SLOTS, SLOT, MEMBERS, PROFILES, STATS, ADVERTISER_LINK, MERCHANT_AUTHORIZATION ->
                     platform(resource, q, r, path, method, body, data);
         }
     }
@@ -202,11 +216,17 @@ public class Api extends HttpServlet {
                     json(r, 200, data.listAds(uid(q), role(q)));
                 } else {
                     if (source == null) require(q, "merchant");
-                    String owner = source == null ? uid(q) : data.linkedAdvertiser(q.getHeader("X-Shop-Account"));
+                    String owner = source == null ? uid(q) : data.linkedAdvertiser(decodeShopAccount(q));
                     long ad = data.submitAd(owner, required(body, "title"), required(body, "category"),
                             required(body, "product"), required(body, "landing"), required(body, "budget"));
                     created(r, path + "/" + ad, Map.of("id", ad));
                 }
+            }
+            case ADVERTISER_LINK -> {
+                if (!"shop".equals(source)) throw new SecurityException("请通过商城完成关联");
+                data.linkAdvertiser(decodeShopAccount(q),relayedPhone(q),
+                        required(body,"username"),required(body,"password"));
+                r.setStatus(204);
             }
             case AD -> {
                 require(q, "admin", "merchant");
@@ -250,6 +270,12 @@ public class Api extends HttpServlet {
                 data.saveSlot(id, required(body, "name"), requiredValue(flag(body, "active"), "active"));
                 r.setStatus(204);
             }
+            case MERCHANT_AUTHORIZATION -> {
+                // An independent advertising-platform administrator explicitly grants this role.
+                require(q,"admin");
+                data.authorizeMerchant(required(body,"username"));
+                r.setStatus(204);
+            }
             case MEMBERS -> {
                 require(q, "admin");
                 if ("GET".equals(method)) {
@@ -280,13 +306,14 @@ public class Api extends HttpServlet {
         }
     }
 
-    private String forwardedSite(HttpServletRequest q, Resource resource) {
+    private static String forwardedSite(HttpServletRequest q, Resource resource) {
         String source = q.getHeader("X-Site");
         String key = q.getHeader("X-Key");
         String forwardedPhone = q.getHeader("X-Phone");
-        if (source == null && key == null && forwardedPhone == null && q.getHeader("X-Shop-Account") == null) return null;
+        String guest = q.getHeader("X-Ad-Guest");
+        if (source == null && key == null && forwardedPhone == null && guest == null && q.getHeader("X-Shop-Account") == null) return null;
         boolean shopAction = "shop".equals(source)
-                && (resource == Resource.BROWSING || (resource == Resource.ADS && "POST".equals(q.getMethod())));
+                && (resource == Resource.BROWSING || resource == Resource.ADVERTISER_LINK || (resource == Resource.ADS && "POST".equals(q.getMethod())));
         boolean mediaAction = ("news".equals(source) || "feed".equals(source))
                 && List.of(Resource.DELIVERIES, Resource.DELIVERY, Resource.DELIVERY_EVENT).contains(resource);
         if (q.getHeader("Origin") != null || internalKey == null || internalKey.isBlank()
@@ -302,7 +329,14 @@ public class Api extends HttpServlet {
     }
 
     private String relayedIdentity(HttpServletRequest q, String source) throws Exception {
-        if (source == null) throw new SecurityException("请通过已登录的商城或媒体站点操作");
+        if (source == null) throw new SecurityException("请通过商城或媒体站点操作");
+        String guest = q.getHeader("X-Ad-Guest");
+        if (guest != null) {
+            if (!List.of("news", "feed").contains(source) || q.getHeader("X-Phone") != null
+                    || !guest.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+                    || "GET".equals(q.getMethod())) throw new SecurityException("无效的匿名广告会话");
+            return "guest:" + source + ":" + guest;
+        }
         return SiteService.phoneIdentity(relayedPhone(q), identityKey);
     }
 
@@ -312,7 +346,7 @@ public class Api extends HttpServlet {
                 "user", uid(q), "role", role(q));
     }
 
-    private void requireSameSite(HttpServletRequest q) {
+    private static void requireSameSite(HttpServletRequest q) {
         String origin = q.getHeader("Origin");
         if (origin != null && !origin.equals(publicUrl)) throw new SecurityException("请在本站完成操作");
     }
@@ -346,6 +380,10 @@ public class Api extends HttpServlet {
         var parsed = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
         if (!parsed.isJsonObject()) throw new JsonParseException("Expected a JSON object");
         return parsed.getAsJsonObject();
+    }
+
+    private static String decodeShopAccount(HttpServletRequest q) {
+        return java.net.URLDecoder.decode(Objects.toString(q.getHeader("X-Shop-Account"),""),StandardCharsets.UTF_8);
     }
 
     private static String text(JsonObject body, String name) {

@@ -32,7 +32,13 @@ public class Api extends HttpServlet {
 
     private enum Resource {
         SESSION("/session", "GET, POST, DELETE"),
-        ACCOUNTS("/accounts", "POST"),
+        ACCOUNTS("/accounts", "GET, POST, DELETE"),
+        ACCOUNT_STATUS("/accounts/status", "PUT"),
+        APPLICATIONS("/merchant-applications", "GET, POST"),
+        APPLICATION_SELF("/merchant-applications/me", "GET"),
+        APPLICATION_REVIEW("/merchant-applications/\\d+/approval", "PUT"),
+        ADVERTISER_LINK("/shop-advertisers", "POST"),
+        ADVERTISER_AUTH("/shop-advertiser-authorization", "GET"),
         CATALOG("/products", "GET, POST"),
         ITEM("/products/\\d+", "GET, PATCH, DELETE"),
         IMAGE("/products/\\d+/image", "GET"),
@@ -136,18 +142,75 @@ public class Api extends HttpServlet {
             case SESSION -> {
                 requireSameSite(q);
                 var account = data.login(required(body, "username"), required(body, "password"));
+                if ("admin".equals(optional(body,"loginMode")) && !"admin".equals(account.get("role")))
+                    throw new SecurityException("请使用商城管理员账号");
                 var previous = q.getSession(false);
                 if (previous != null) previous.invalidate();
                 var current = q.getSession();
                 current.setAttribute("uid", account.get("username"));
                 current.setAttribute("role", account.get("role"));
                 current.setAttribute("phone", account.get("phone"));
+                current.setAttribute("version", account.get("session_version").toString());
                 created(r, path, session(q));
             }
             case ACCOUNTS -> {
                 requireSameSite(q);
-                data.register(required(body, "username"), required(body, "password"), required(body, "phone"));
-                json(r, 201, Map.of("ok", true));
+                if ("GET".equals(method)) {
+                    require(q,"admin");
+                    json(r,200,data.accounts());
+                } else if ("DELETE".equals(method)) {
+                    require(q,"admin");
+                    data.updateAccountState(requiredValue(q.getParameter("phone"),"phone"),"delete");
+                    r.setStatus(204);
+                } else {
+                    String password=required(body,"password");
+                    String role=Objects.toString(text(body,"role"),"user");
+                    // Legacy ordinary-user clients omit the confirmation; new forms always send it.
+                    if ((body.has("role") || body.has("confirmPassword")) && !password.equals(text(body,"confirmPassword")))
+                        throw new IllegalArgumentException("两次密码不一致");
+                    String state=data.register(required(body,"username"),password,required(body,"phone"),role);
+                    json(r,201,Map.of("ok",true,"role","user","application_status",state));
+                }
+            }
+            case ACCOUNT_STATUS -> {
+                requireSameSite(q); require(q,"admin");
+                if (body.has("role")) throw new IllegalArgumentException("不允许直接修改角色");
+                String action=required(body,"action");
+                if (!List.of("enable","disable").contains(action)) throw new IllegalArgumentException("仅允许禁用或恢复");
+                data.updateAccountState(required(body,"phone"),action);
+                r.setStatus(204);
+            }
+            case APPLICATIONS -> {
+                requireSameSite(q);
+                if ("GET".equals(method)) {
+                    require(q,"admin"); json(r,200,data.applications());
+                } else {
+                    require(q,"user");
+                    long application=data.applyMerchant(sessionValue(q,"phone"));
+                    created(r,path+"/me",Map.of("id",application,"status","pending"));
+                }
+            }
+            case APPLICATION_SELF -> {
+                requireSameSite(q); require(q,"user","merchant");
+                json(r,200,data.applicationStatus(sessionValue(q,"phone"),role(q)));
+            }
+            case APPLICATION_REVIEW -> {
+                requireSameSite(q); require(q,"admin");
+                data.reviewMerchant(id,required(body,"status"),uid(q),optional(body,"reason"));
+                r.setStatus(204);
+            }
+            case ADVERTISER_LINK -> {
+                requireSameSite(q); require(q,"merchant");
+                linkAdvertiser(q,r,body);
+            }
+            case ADVERTISER_AUTH -> {
+                // Only the advertising service may verify a linked shop identity.
+                String key=q.getHeader("X-Key");
+                if (q.getHeader("Origin")!=null || !"platform".equals(q.getHeader("X-Site")) ||
+                        internalKey==null || internalKey.isBlank() || key==null ||
+                        !java.security.MessageDigest.isEqual(internalKey.getBytes(StandardCharsets.UTF_8),key.getBytes(StandardCharsets.UTF_8)) ||
+                        !data.enabledMerchant(decodeShopAccount(q))) throw new SecurityException("商城商家未启用或请求未授权");
+                r.setStatus(204);
             }
             case CATALOG -> {
                 if ("GET".equals(method)) {
@@ -192,12 +255,29 @@ public class Api extends HttpServlet {
         private static final HttpClient INSTANCE = HttpClient.newHttpClient();
     }
 
+    private void linkAdvertiser(HttpServletRequest q,HttpServletResponse r,JsonObject body) throws Exception {
+        var payload=new JsonObject();
+        payload.addProperty("username",required(body,"username"));
+        payload.addProperty("password",required(body,"password"));
+        var request=HttpRequest.newBuilder(URI.create(System.getenv("PLATFORM_INTERNAL")+"/api/shop-advertisers"))
+                .timeout(java.time.Duration.ofSeconds(8)).header("Content-Type","application/json")
+                .header("X-Key",internalKey).header("X-Site",site)
+                .header("X-Shop-Account",java.net.URLEncoder.encode(uid(q),StandardCharsets.UTF_8)).header("X-Phone",sessionValue(q,"phone"))
+                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload))).build();
+        var response=RelayClient.INSTANCE.send(request,HttpResponse.BodyHandlers.ofString());
+        r.setStatus(response.statusCode());
+        if(response.statusCode()!=204) {
+            r.setContentType("application/json;charset=UTF-8"); r.getWriter().print(response.body());
+        }
+    }
+
     private void forward(Resource resource, HttpServletRequest q, HttpServletResponse r,
                          String path, JsonObject body, SiteService data) throws Exception {
         requireSameSite(q);
         String phone = sessionValue(q, "phone");
         if (phone.isEmpty()) throw new SecurityException("尚未登录");
         if (resource == Resource.ADS) require(q, "merchant");
+        else require(q,"user","merchant");
         String requestedProduct = required(body, "product");
         if (!requestedProduct.matches("[0-9]+")) throw notFound();
         var product = existing(data.findContent(requestedProduct, resource == Resource.ADS ? uid(q) : null));
@@ -213,7 +293,7 @@ public class Api extends HttpServlet {
         var request = HttpRequest.newBuilder(URI.create(System.getenv("PLATFORM_INTERNAL") + "/api" + path))
                 .header("X-Key", internalKey)
                 .header("X-Site", site);
-        if (resource == Resource.ADS) request.header("X-Shop-Account", uid(q));
+        if (resource == Resource.ADS) request.header("X-Shop-Account", java.net.URLEncoder.encode(uid(q),StandardCharsets.UTF_8));
         else request.header("X-Phone", phone);
         if ("GET".equals(q.getMethod())) request.GET();
         else request.header("Content-Type", "application/json")
@@ -264,7 +344,7 @@ public class Api extends HttpServlet {
 
     private static void refreshSession(HttpServletRequest q, SiteService data) throws Exception {
         String username = uid(q);
-        if (!username.isEmpty() && !data.isCurrentAccount(username, sessionValue(q, "phone"), role(q))) {
+        if (!username.isEmpty() && !data.isCurrentAccount(username, sessionValue(q, "phone"), role(q),sessionValue(q,"version"))) {
             var session = q.getSession(false);
             if (session != null) session.invalidate();
         }
@@ -279,6 +359,10 @@ public class Api extends HttpServlet {
         var parsed = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
         if (!parsed.isJsonObject()) throw new JsonParseException("Expected a JSON object");
         return parsed.getAsJsonObject();
+    }
+
+    private static String decodeShopAccount(HttpServletRequest q) {
+        return java.net.URLDecoder.decode(Objects.toString(q.getHeader("X-Shop-Account"),""),StandardCharsets.UTF_8);
     }
 
     private static String text(JsonObject body, String name) {

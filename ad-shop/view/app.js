@@ -99,13 +99,102 @@ async function promote() {
     }
   });
 }
+const statusText={none:'尚未申请',pending:'待审核',approved:'审核通过',rejected:'审核拒绝'};
+const roleText={user:'普通用户',merchant:'商家',admin:'管理员'};
+const statusLabel=s=>statusText[s]||s;
+async function merchantStatus(){
+ const a=await api('GET','merchant-applications/me');
+ const notes={none:'提交申请后，管理员审核通过即可管理商品。',pending:'申请正在审核，可继续浏览商城。审核通过后请重新登录。',approved:'已获得商家权限，可以管理自己的商品。推广商品前需关联独立的星投广告商账号。',rejected:'申请未通过，可重新提交。'};
+ dialog('商家入驻',`<div class="status-box"><span class="status-pill ${esc(a.status)}">${esc(statusLabel(a.status))}</span><h2>${esc(notes[a.status])}</h2>${a.applied_at?`<p>申请时间：${esc(a.applied_at)}</p>`:''}${a.reviewed_at?`<p>审核时间：${esc(a.reviewed_at)}</p>`:''}${a.reason?`<p>审核意见：${esc(a.reason)}</p>`:''}${['none','rejected'].includes(a.status)?'<button id="apply-merchant" class="primary">提交入驻申请</button>':''}</div>`);
+ if($('apply-merchant')) $('apply-merchant').onclick=run(async()=>{
+  await api('POST','merchant-applications',{}); toast('申请已提交'); await merchantStatus();
+ });
+}
+function advertiserLink(){
+ form('关联星投广告商账号',[
+  {name:'username',label:'星投广告商账号',wide:true,autocomplete:'off',maxLength:60},
+  {name:'password',label:'星投广告商密码',type:'password',wide:true,autocomplete:'off',maxLength:128}
+ ],data=>api('POST','shop-advertisers',data),{
+  intro:'请先请星投广告管理员开通广告商账号。使用该账号及密码完成一次性验证；两站手机号须相同，不会自动开通或提升广告平台权限。',
+  label:'验证并关联',message:'广告商已关联，可推广商品。'
+ });
+}
+function adminLogin(){
+ form('拾光好物管理员登录',Site.accountFields(false),data=>api('POST','session',{...data,loginMode:'admin'}),{
+  intro:'仅限本商城管理员，负责商家入驻审核与账户管理。',label:'登录管理后台',onSuccess:()=>location.reload()
+ });
+}
+async function adminWorkspace(){
+ const root=$('admin-workspace');
+ document.querySelector('main.shop-main').hidden=true;
+ document.querySelector('.shop-search').hidden=true;
+ $('categories').hidden=true;
+ root.hidden=false;
+ root.innerHTML=`<div class="admin-heading"><div><h1>账户管理中心</h1><p>审核商家入驻，维护商城账户状态。</p></div><button id="admin-refresh" class="secondary">刷新</button></div>
+ <div class="admin-metrics" id="admin-metrics"></div>
+ <div class="admin-panel"><nav class="admin-tabs"><button id="tab-applications" class="active">商家申请</button><button id="tab-accounts">用户与商家</button></nav>
+ <div class="admin-filters"><input id="admin-search" placeholder="搜索用户名或手机号" aria-label="搜索账号"><select id="admin-role" aria-label="筛选角色" hidden><option value="">全部角色</option><option value="user">普通用户</option><option value="merchant">商家</option></select><select id="admin-state" aria-label="筛选状态"></select></div>
+ <div id="admin-results" class="admin-results"></div></div>`;
+ let tab='applications',applications=[],accounts=[];
+ const stateOptions=()=> {
+  const choices=tab==='applications'?[['','全部申请'],['pending','待审核'],['approved','审核通过'],['rejected','审核拒绝']]:[['','全部状态'],['enabled','已启用'],['disabled','已禁用'],['deleted','已删除'],['pending','待审核'],['approved','审核通过'],['rejected','审核拒绝']];
+  $('admin-state').innerHTML=choices.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+  $('admin-role').hidden=tab==='applications';
+ };
+ const enabled=a=>Number(a.enabled)===1&&!Number(a.deleted);
+ const accountState=a=>Number(a.deleted)?'deleted':enabled(a)?'enabled':'disabled';
+ const accountStateText=a=>({deleted:'已删除',enabled:'已启用',disabled:'已禁用'})[accountState(a)];
+ function renderAdmin(){
+  const q=$('admin-search').value.trim().toLowerCase(),state=$('admin-state').value,role=$('admin-role').value;
+  const matching=a=>!q||(a.username+' '+a.phone).toLowerCase().includes(q);
+  const items=(tab==='applications'?applications:accounts).filter(a=>matching(a)&&(tab==='applications'?
+    (!state||a.status===state):(!role||a.role===role)&&(!state||accountState(a)===state||a.application_status===state)));
+  $('admin-results').innerHTML=items.map(a=>tab==='applications'?`
+    <article class="admin-record"><div class="record-main"><h3>${esc(a.username)} <span class="status-pill ${esc(a.status)}">${esc(statusLabel(a.status))}</span></h3>
+    <p>${esc(a.phone)} · 申请于 ${esc(a.applied_at)}</p>${a.reviewed_at?`<small>处理于 ${esc(a.reviewed_at)} · ${esc(a.reviewer||'')}</small>`:''}${a.reason?`<p class="record-note">审核意见：${esc(a.reason)}</p>`:''}</div>
+    <div class="record-actions">${a.status==='pending'&&enabled(a)?`<button class="primary" data-review="${a.id}" data-state="approved">通过</button><button class="secondary" data-review="${a.id}" data-state="rejected">拒绝</button>`:''}</div></article>`:`
+    <article class="admin-record"><div class="record-main"><h3>${esc(a.username)} <span class="status-pill ${esc(accountState(a))}">${esc(accountStateText(a))}</span></h3><p>${esc(a.phone)} · ${esc(roleText[a.role])} · 入驻：${esc(statusLabel(a.application_status))}</p><small>注册时间：${esc(a.created_at||'历史账户，时间未记录')}</small></div>
+    <div class="record-actions">${Number(a.deleted)?'':`<button class="secondary" data-phone="${esc(a.phone)}" data-action="${enabled(a)?'disable':'enable'}">${enabled(a)?'禁用':'恢复'}</button><button class="danger-button" data-phone="${esc(a.phone)}" data-action="delete">删除</button>`}</div></article>`).join('')||'<p class="empty">暂无符合条件的记录。</p>';
+  root.querySelectorAll('[data-review]').forEach(button=>button.onclick=run(()=>{
+    const a=applications.find(x=>String(x.id)===button.dataset.review),status=button.dataset.state;
+    form(status==='approved'?'通过商家申请':'拒绝商家申请',[{name:'reason',label:'审核意见',wide:true,type:'textarea',maxLength:500,required:status==='rejected'}],async data=>{
+      await api('PUT','merchant-applications/'+a.id+'/approval',{status,reason:data.reason});
+    },{intro:'申请人：'+a.username,label:'确认审核',message:'审核已完成',onSuccess:load});
+  }));
+  root.querySelectorAll('[data-action]').forEach(button=>button.onclick=run(async()=>{
+    const a=accounts.find(x=>x.phone===button.dataset.phone),action=button.dataset.action;
+    const label={enable:'恢复',disable:'禁用',delete:'删除'}[action];
+    if(!window.confirm('确认'+label+'账号 '+a.username+'？'+(action==='delete'?'账号将逻辑删除，历史商品及广告记录保留。':'')))return;
+    if(action==='delete')await api('DELETE','accounts?phone='+encodeURIComponent(a.phone));
+    else await api('PUT','accounts/status',{phone:a.phone,action});
+    toast('操作成功');await load();
+  }));
+ }
+ async function load(){
+  [applications,accounts]=await Promise.all([api('GET','merchant-applications'),api('GET','accounts')]);
+  $('admin-metrics').innerHTML=[['待审核',applications.filter(a=>a.status==='pending').length],['普通用户',accounts.filter(a=>a.role==='user'&&!Number(a.deleted)).length],['商家',accounts.filter(a=>a.role==='merchant'&&!Number(a.deleted)).length],['禁用账户',accounts.filter(a=>!enabled(a)&&!Number(a.deleted)).length]].map(([name,n])=>`<div><span>${name}</span><strong>${n}</strong></div>`).join('');
+  renderAdmin();
+ }
+ for(const t of ['applications','accounts']) $('tab-'+t).onclick=()=>{
+  tab=t;for(const x of ['applications','accounts'])$('tab-'+x).classList.toggle('active',x===t); stateOptions();renderAdmin();
+ };
+ $('admin-search').oninput=renderAdmin;$('admin-state').onchange=renderAdmin;$('admin-role').onchange=renderAdmin;$('admin-refresh').onclick=run(load);
+ stateOptions();await load();
+}
 async function start(){
  category=Site.openCategory();
- const cfg=await Site.init();await reload();
+ const cfg=await Site.init();
+ $('admin-login').hidden=Boolean(cfg.user);$('admin-login').onclick=run(adminLogin);
+ if(cfg.role==='admin'){await adminWorkspace();return;}
+ await reload();
+ if(cfg.role==='user'||cfg.role==='merchant'){
+  $('merchant-status').hidden=false;$('merchant-status').onclick=run(merchantStatus);
+ }
  Site.bindSearch(render);
  $('explore').onclick=()=>$('products').scrollIntoView({behavior:'smooth'});
  if(cfg.role==='merchant'){
-  $('manage').hidden=false;$('create-ad').hidden=false;
+  $('manage').hidden=false;$('create-ad').hidden=false;$('advertiser-link').hidden=false;
+  $('advertiser-link').onclick=run(advertiserLink);
   $('manage').onclick=run(()=>Site.contentManager(reload,productEditor));
   $('create-ad').onclick=run(promote);
  }

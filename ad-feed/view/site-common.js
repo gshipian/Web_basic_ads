@@ -442,9 +442,13 @@ window.Site = (() => {
     return config;
   }
   async function ad(container, site) {
-    if (!config?.user) return;
     container.innerHTML = '<p class="muted">正在加载推荐…</p>';
-    const creative = await api('POST','ad-deliveries',{site});
+    let creative;
+    try { creative = await api('POST','ad-deliveries',{site}); }
+    catch (error) {
+      container.innerHTML = '<p class="muted">广告暂时加载失败，请稍后刷新</p>';
+      throw error;
+    }
     if (!creative) {container.innerHTML='<p class="muted">暂时没有可展示的广告</p>';return;}
     container.innerHTML=`<div class="ad-label">广告 · 为你精选</div><img class="ad-picture" src="${thumbnail(creative.category)}" alt="${escape(creative.category)}商品插图"><div class="ad-copy"><span class="category">${escape(creative.category)}</span><h3>${escape(creative.title)}</h3><p>发现与你的兴趣相遇的好物。</p><button class="ad-cta">了解详情</button></div>`;
     container.querySelector('button').onclick=run(async()=>{

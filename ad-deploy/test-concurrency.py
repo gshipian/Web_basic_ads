@@ -71,11 +71,11 @@ def scenario(index,authenticated):
         client.request('platform','/api/content',status=403)
         client.request('platform','/api/ad-deliveries',{'site':'news'},status=403)
     for site in ['news','feed']:
-        if not authenticated:
-            client.request(site,'/api/ad-deliveries',{'site':site},status=403)
-            continue
         ad=client.request(site,'/api/ad-deliveries',{'site':site})
-        assert str(ad['product'])==str(product),('interest leaked',index,product,ad)
+        if authenticated:
+            assert str(ad['product'])==str(product),('interest leaked',index,product,ad)
+        else:
+            assert ad['reason']=='通用广告',ad
         for event in ['impression','click','impression','click']:
             client.request(site,f"/api/ad-deliveries/{ad['delivery']}/{event}",method='PUT')
     return client.latencies
@@ -91,8 +91,9 @@ def phase(users,authenticated):
         'p95':round(latencies[min(len(latencies)-1,int(len(latencies)*.95))],2)}}
 
 if __name__=='__main__':
+    count=int(os.environ.get('AD_TEST_CONCURRENCY','20'))
     result={'tested_at_utc':datetime.now(timezone.utc).isoformat(),
-        'anonymous':phase(20,False),'authenticated':phase(10,True),
+        'anonymous':phase(count,False),'authenticated':phase(count,True),
         'scope':'Local HTTP, independent cookie stores, two media, interest assertions and duplicate events. Not maximum capacity or browser third-party-cookie validation.'}
     target=Path(__file__).with_name('concurrency-result.json')
     target.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')

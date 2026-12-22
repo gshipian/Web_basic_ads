@@ -187,13 +187,30 @@ public class Api extends HttpServlet {
                          String path, JsonObject body) throws Exception {
         requireSameSite(q);
         String phone = sessionValue(q, "phone");
-        if (phone.isEmpty()) throw new SecurityException("尚未登录");
+        // Anonymous exposure/clicks are bound to a server-generated, site-local session.
+        // Guests cannot inspect delivery receipts or access other accounts' deliveries.
+        String guest = "";
+        if (phone.isEmpty()) {
+            if (resource == Resource.DELIVERY) throw new SecurityException("尚未登录");
+            var session = resource == Resource.DELIVERIES ? q.getSession() : q.getSession(false);
+            if (session == null) throw new SecurityException("缺少广告访问会话");
+            synchronized (session) {
+                guest = Objects.toString(session.getAttribute("adGuest"), "");
+                if (guest.isEmpty() && resource == Resource.DELIVERIES) {
+                    guest = UUID.randomUUID().toString();
+                    session.setAttribute("adGuest", guest);
+                }
+            }
+            if (guest.isEmpty()) throw new SecurityException("缺少广告访问会话");
+        }
         body.remove("phone");
+        body.remove("guest");
         if (resource == Resource.DELIVERIES) body.addProperty("site", site);
         var request = HttpRequest.newBuilder(URI.create(System.getenv("PLATFORM_INTERNAL") + "/api" + path))
                 .header("X-Key", internalKey)
-                .header("X-Site", site)
-                .header("X-Phone", phone);
+                .header("X-Site", site);
+        if (phone.isEmpty()) request.header("X-Ad-Guest", guest);
+        else request.header("X-Phone", phone);
         if ("GET".equals(q.getMethod())) request.GET();
         else request.header("Content-Type", "application/json")
                 .method(q.getMethod(), HttpRequest.BodyPublishers.ofString(GSON.toJson(body)));

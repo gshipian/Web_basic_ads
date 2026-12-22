@@ -78,13 +78,78 @@ public final class SiteDao implements AutoCloseable {
 
     public List<Map<String, Object>> findEnabledUser(String username) throws Exception {
         return Database.query(connection,
-                "SELECT phone,username,password_hash,role FROM users WHERE username=? AND enabled=1", username);
+                "SELECT phone,username,password_hash,role,session_version FROM users WHERE username=? AND enabled=1 AND deleted=0", username);
     }
 
-    public boolean isEnabledAccount(String username, String phone, String role) throws Exception {
+    public boolean isEnabledAccount(String username, String phone, String role, String version) throws Exception {
         return !Database.query(connection,
-                "SELECT 1 FROM users WHERE username=? AND phone=? AND role=? AND enabled=1",
-                username, phone, role).isEmpty();
+                "SELECT 1 FROM users WHERE username=? AND phone=? AND role=? AND enabled=1 AND deleted=0 AND session_version=?",
+                username, phone, role, version).isEmpty();
+    }
+
+    public boolean enabledMerchant(String username) throws Exception {
+        return !Database.query(connection, "SELECT 1 FROM users WHERE username=? AND role='merchant' AND enabled=1 AND deleted=0", username).isEmpty();
+    }
+
+    public Map<String,Object> lockAccount(String phone) throws Exception {
+        return Database.query(connection, "SELECT phone,role,enabled,deleted FROM users WHERE phone=? FOR UPDATE", phone)
+                .stream().findFirst().orElse(null);
+    }
+
+    public Map<String,Object> latestApplication(String phone) throws Exception {
+        return Database.query(connection, """
+                SELECT id,status,CAST(applied_at AS CHAR) applied_at,CAST(reviewed_at AS CHAR) reviewed_at,reason
+                FROM merchant_applications WHERE phone=? ORDER BY id DESC LIMIT 1
+                """, phone).stream().findFirst().orElse(null);
+    }
+
+    public long insertApplication(String phone) throws Exception {
+        return Database.insert(connection, "INSERT INTO merchant_applications(phone,status) VALUES(?,'pending')", phone);
+    }
+
+    public Map<String,Object> findApplication(String id) throws Exception {
+        return Database.query(connection, "SELECT phone,status FROM merchant_applications WHERE id=?", id)
+                .stream().findFirst().orElse(null);
+    }
+
+    public boolean reviewApplication(String id, String state, String reviewer, String reason) throws Exception {
+        return Database.exec(connection, """
+                UPDATE merchant_applications SET status=?,reviewer=?,reason=?,reviewed_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='pending'
+                """, state, reviewer, reason, id)>0;
+    }
+
+    public void promoteMerchant(String phone) throws Exception {
+        Database.exec(connection, "UPDATE users SET role='merchant',session_version=session_version+1 WHERE phone=?", phone);
+    }
+
+    public List<Map<String,Object>> applications() throws Exception {
+        return Database.query(connection, """
+                SELECT a.id,u.username,u.phone,a.status,CAST(a.applied_at AS CHAR) applied_at,
+                  CAST(a.reviewed_at AS CHAR) reviewed_at,a.reviewer,a.reason,u.enabled,u.deleted
+                FROM merchant_applications a JOIN users u ON a.phone=u.phone
+                ORDER BY a.status='pending' DESC,a.id DESC
+                """);
+    }
+
+    public List<Map<String,Object>> accounts() throws Exception {
+        return Database.query(connection, """
+                SELECT u.username,u.phone,u.role,u.enabled,u.deleted,CAST(u.created_at AS CHAR) created_at,
+                  COALESCE(a.status,CASE WHEN u.role='merchant' THEN 'approved' ELSE 'none' END) application_status
+                FROM users u LEFT JOIN merchant_applications a
+                  ON a.id=(SELECT MAX(b.id) FROM merchant_applications b WHERE b.phone=u.phone)
+                WHERE u.role<>'admin' ORDER BY u.username
+                """);
+    }
+
+    public boolean updateAccountState(String phone, String action) throws Exception {
+        String changes = switch(action) {
+            case "enable" -> "enabled=1";
+            case "disable" -> "enabled=0";
+            case "delete" -> "enabled=0,deleted=1";
+            default -> throw new IllegalArgumentException("无效账户操作");
+        };
+        return Database.exec(connection, "UPDATE users SET "+changes+",session_version=session_version+1 WHERE phone=? AND role<>'admin' AND deleted=0", phone)>0;
     }
 
     public long recordBrowse(String who, String product, String category) throws Exception {

@@ -89,6 +89,7 @@ try{
  }else{
   Invoke-LocalSqlFile 'migrate-local-accounts.sql'
   Invoke-LocalSqlFile 'migrate-shop-catalog.sql'
+  Invoke-LocalSqlFile 'migrate-shop-members.sql'
  }
 }catch{
  & "$mysql\mysqladmin.exe" --no-defaults --host=127.0.0.1 "--port=$DatabasePort" --user=root shutdown

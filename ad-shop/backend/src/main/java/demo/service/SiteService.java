@@ -40,12 +40,63 @@ public final class SiteService implements AutoCloseable {
         return users.get(0);
     }
 
-    public void register(String username, String password, String phone) throws Exception {
-        createAccount(username, password, phone, "user");
+    public String register(String username, String password, String phone, String requestedRole) throws Exception {
+        if (!List.of("user","merchant").contains(requestedRole)) throw new IllegalArgumentException("仅可注册普通用户或商家");
+        return dao.inTransaction(() -> {
+            createAccount(username, password, phone, "user");
+            if ("merchant".equals(requestedRole)) {
+                dao.insertApplication(normalizePhone(phone));
+                return "pending";
+            }
+            return "none";
+        });
     }
 
-    public boolean isCurrentAccount(String username, String phone, String role) throws Exception {
-        return dao.isEnabledAccount(username, phone, role);
+    public boolean isCurrentAccount(String username, String phone, String role, String version) throws Exception {
+        return !version.isBlank() && dao.isEnabledAccount(username, phone, role, version);
+    }
+
+    public boolean enabledMerchant(String username) throws Exception { return dao.enabledMerchant(username); }
+
+    public Map<String,Object> applicationStatus(String phone, String role) throws Exception {
+        var result=dao.latestApplication(phone);
+        return result==null ? Map.of("status", "merchant".equals(role) ? "approved" : "none") : result;
+    }
+
+    public long applyMerchant(String phone) throws Exception {
+        return dao.inTransaction(() -> {
+            var account=dao.lockAccount(phone);
+            if (account==null || !"user".equals(account.get("role")) || !active(account))
+                throw new SecurityException("只有启用的普通用户可以申请入驻");
+            var latest=dao.latestApplication(phone);
+            if (latest!=null && !"rejected".equals(latest.get("status"))) throw new IllegalArgumentException("已有入驻申请");
+            return dao.insertApplication(phone);
+        });
+    }
+
+    private static boolean active(Map<String,Object> account) {
+        return ((Number)account.get("enabled")).intValue()==1 && ((Number)account.get("deleted")).intValue()==0;
+    }
+
+    public void reviewMerchant(String id, String state, String reviewer, String reason) throws Exception {
+        if (!List.of("approved","rejected").contains(state) || reason.length()>500) throw new IllegalArgumentException("审核参数无效");
+        dao.inTransaction(() -> {
+            var application=dao.findApplication(id);
+            if (application==null) throw new IllegalArgumentException("申请不存在");
+            String phone=application.get("phone").toString();
+            var account=dao.lockAccount(phone);
+            if (account==null || !"user".equals(account.get("role")) || !active(account))
+                throw new IllegalArgumentException("账户不可审核");
+            if (!dao.reviewApplication(id,state,reviewer,reason)) throw new IllegalArgumentException("申请已处理");
+            if ("approved".equals(state)) dao.promoteMerchant(phone);
+            return null;
+        });
+    }
+
+    public List<Map<String,Object>> applications() throws Exception { return dao.applications(); }
+    public List<Map<String,Object>> accounts() throws Exception { return dao.accounts(); }
+    public void updateAccountState(String phone, String action) throws Exception {
+        if (!dao.updateAccountState(normalizePhone(phone),action)) throw new IllegalArgumentException("账户不存在、已删除或不可管理");
     }
 
     public void addMember(String username, String password, String phone, String role) throws Exception {

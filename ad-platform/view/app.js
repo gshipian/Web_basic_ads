@@ -133,7 +133,11 @@ async function load(tab=current){current=tab;nav();const titles={overview:'业�
    });
   });
  }else if(tab==='members'){
-  const rows=await api('GET','members');$('workspace').innerHTML='<div class="toolbar"><button id="add-member" class="primary">新增会员</button></div>'+panel('平台成员',table(['账户','角色','状态','操作'],rows.map(row=>`<tr><td>${esc(row.username)}</td><td>${esc({admin:'管理员',merchant:'广告主',publisher:'媒体方',user:'普通用户'}[row.role]||row.role)}</td><td><span class="badge ${row.enabled?'good':''}">${row.enabled?'正常':'已禁用'}</span></td><td>${row.role==='admin'?'—':`<button data-member="${esc(row.username)}" data-enabled="${row.enabled?0:1}">${row.enabled?'禁用':'启用'}</button>`}</td></tr>`)));
+  const rows=await api('GET','members');$('workspace').innerHTML='<div class="toolbar"><button id="add-member" class="primary">新增会员</button></div>'+panel('平台成员',table(['账户','角色','状态','操作'],rows.map(row=>`<tr><td>${esc(row.username)}</td><td>${esc({admin:'管理员',merchant:'广告主',publisher:'媒体方',user:'普通用户'}[row.role]||row.role)}</td><td><span class="badge ${row.enabled?'good':''}">${row.enabled?'正常':'已禁用'}</span></td><td>${row.role==='admin'?'—':`<button data-member="${esc(row.username)}" data-enabled="${row.enabled?0:1}">${row.enabled?'禁用':'启用'}</button>${row.role==='user'&&row.enabled?`<button data-authorize="${esc(row.username)}">授权广告商</button>`:''}`}</td></tr>`)));
+  document.querySelectorAll('[data-authorize]').forEach(button=>button.onclick=run(async()=>{
+    if(!window.confirm('将 '+button.dataset.authorize+' 授权为广告商？该操作不会改变商城角色，也不会自动建立关联。'))return;
+    await api('PUT','members/merchant-authorization',{username:button.dataset.authorize});toast('已授权广告商，请重新登录');await load();
+  }));
   $('add-member').onclick=()=>form('新增会员', [
    ...Site.accountFields(true,'',true),
    {name:'role',label:'平台角色',options:[{value:'',label:'请选择角色'},{value:'merchant',label:'广告主'},

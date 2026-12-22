@@ -362,6 +362,12 @@ window.Site = (() => {
   const login = data => api('POST','session', {username:data.username,password:data.password});
   function accountForm(registering, username = '', notice = '') {
     const fields = accountFields(registering, username);
+    if (registering) fields.push(
+      {name:'confirmPassword',label:'确认密码',type:'password',autocomplete:'new-password',wide:true,maxLength:128,
+       validate:(value,data)=>value===data.password ? '' : '两次密码不一致'},
+      {name:'role',label:'注册角色',wide:true,value:'user',options:[{value:'user',label:'普通用户'},{value:'merchant',label:'商家（需要入驻审核）'}],
+       hint:'选择商家后，审核通过前仍只能使用普通用户功能。'}
+    );
     let needsLogin = false;
     form(registering ? '注册本站账号' : '登录本站', fields, async data => {
       if (registering) await api('POST','accounts', data);

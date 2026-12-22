@@ -91,6 +91,14 @@ public final class SiteDao implements AutoCloseable {
                 "SELECT platform_user FROM shop_advertisers WHERE shop_user=?", shopAccount);
     }
 
+    public List<Map<String,Object>> findLinkedShop(String platformAccount) throws Exception {
+        return Database.query(connection,"SELECT shop_user FROM shop_advertisers WHERE platform_user=?",platformAccount);
+    }
+
+    public void insertAdvertiserLink(String shopAccount,String platformAccount) throws Exception {
+        Database.exec(connection,"INSERT INTO shop_advertisers(shop_user,platform_user) VALUES(?,?)",shopAccount,platformAccount);
+    }
+
     public boolean isEnabledMerchant(String username) throws Exception {
         return !Database.query(connection,
                 "SELECT 1 FROM users WHERE username=? AND role='merchant' AND enabled=1", username).isEmpty();
@@ -144,6 +152,10 @@ public final class SiteDao implements AutoCloseable {
     public List<Map<String, Object>> listMembers() throws Exception {
         return Database.query(connection,
                 "SELECT username,role,enabled FROM users");
+    }
+
+    public boolean authorizeMerchant(String username) throws Exception {
+        return Database.exec(connection,"UPDATE users SET role='merchant' WHERE username=? AND role='user' AND enabled=1",username)>0;
     }
 
     public void toggleMember(String username, String enabled) throws Exception {

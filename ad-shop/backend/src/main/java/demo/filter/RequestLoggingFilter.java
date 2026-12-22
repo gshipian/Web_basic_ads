@@ -96,7 +96,8 @@ public final class RequestLoggingFilter implements Filter {
         }
         try (var data = new SiteService()) {
             if (!data.isCurrentAccount(Objects.toString(session.getAttribute("uid"), ""),
-                    Objects.toString(session.getAttribute("phone"), ""), Objects.toString(session.getAttribute("role"), ""))) {
+                    Objects.toString(session.getAttribute("phone"), ""), Objects.toString(session.getAttribute("role"), ""),
+                    Objects.toString(session.getAttribute("version"), ""))) {
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 return;
             }

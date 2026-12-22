@@ -21,10 +21,8 @@ async function start() {
     $('manage').hidden=false;
     $('manage').onclick=run(()=>Site.contentManager(reload,editor));
   }
-  if (cfg.user) {
-    $('creative').closest('.news-ad').hidden=false;
-    $('refresh').onclick=run(()=>Site.ad($('creative'),'news'));
-    await Site.ad($('creative'),'news');
-  }
+  $('creative').closest('.news-ad').hidden=false;
+  $('refresh').onclick=run(()=>Site.ad($('creative'),'news'));
+  await Site.ad($('creative'),'news');
 }
 start().catch(e=>toast(e.message));
