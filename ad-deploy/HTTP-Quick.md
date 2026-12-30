@@ -10,23 +10,23 @@
 |社区|ad-feed-quick-http-final.zip|ad-feed/deploy|feed|feed|
 
 ## 单站操作
-使用受控内网及模拟数据，防火墙限定来源，HTTP 不加密口令、会话或站间凭据。不要直接开放给公网。要求 Linux、Docker Engine（BuildKit）、Compose v2、unzip、openssl、apache2-utils、curl、ss、awk、GNU 基本工具，80 空闲、镜像和 Maven 仓库可达。每台仅执行对应行，在无同名旧项目和旧卷的空闲目录开始：
+使用受控内网及模拟数据，防火墙限定来源，HTTP 不加密口令、会话或站间凭据。不要直接开放给公网。要求 Linux、Docker Engine（BuildKit）、Compose v2、unzip、openssl、curl、ss、awk、GNU 基本工具，80 空闲、镜像和 Maven 仓库可达。每台仅执行对应行，在无同名旧项目和旧卷的空闲目录开始：
 
     unzip ad-shop-quick-http-final.zip && cd ad-shop/deploy && sh deploy.sh
     unzip ad-platform-quick-http-final.zip && cd ad-platform/deploy && sh deploy.sh
     unzip ad-news-quick-http-final.zip && cd ad-news/deploy && sh deploy.sh
     unzip ad-feed-quick-http-final.zip && cd ad-feed/deploy && sh deploy.sh
 
-输入裸域名或可达 IPv4，设置独立的外层 demo 密码。浏览器访问 http://所填主机/。部署检查 sh check.sh，备份 sh backup.sh，停止 sh stop.sh，恢复 docker compose start。各包 deploy/README.md 含恢复与迁移步骤。不要转发实际 .env 和 runtime 目录。
+输入裸域名或可达 IPv4，无需设置网关密码。浏览器访问 http://所填主机/。部署检查 sh check.sh，备份 sh backup.sh，停止 sh stop.sh，恢复 docker compose start。各包 deploy/README.md 含恢复与迁移步骤。不要转发实际 .env 和 runtime 目录。
 
 在 deploy 目录或复制该目录的 smoke-test.py 到客户端，替换站点代号和地址：
 
     python3 smoke-test.py --site news --url http://demo.example.com
 
-输入网关密码和本站对应演示密码，预期 8/8。再用浏览器注册、登录、刷新并验证角色权限和本站写入。若 POST 登录成功后刷新变游客，先开无痕窗口，再清除本站旧 JSESSIONID。首次 401 表示网关拦截，带凭据仍 401 则检查外层密码。媒体站对端离线时广告区域报错与本站会话分开排查。
+只输入本站对应演示账号的密码，预期 8/8。再用浏览器注册、登录、刷新并验证角色权限和本站写入。若 POST 登录成功后刷新变游客，先开无痕窗口，再清除本站旧 JSESSIONID。首页预期返回 200。登录返回 403 时先核对站内账号、密码和启用状态。媒体站对端离线时广告区域报错与本站会话分开排查。
 
 ## 后续四机配置
-单站保留 .invalid。联调前分别备份配置，统一 INTERNAL_KEY，保持数据库密码独立。广告平台迁移已有数据时保持原 AD_IDENTITY_KEY 有效值。商城填 PLATFORM_URL、PLATFORM_INTERNAL、PEER_PLATFORM_IP；广告平台填 SHOP_URL、SHOP_INTERNAL 和 PEER_SHOP_IP、PEER_NEWS_IP、PEER_FEED_IP；媒体填 SHOP_URL、PLATFORM_URL、PLATFORM_INTERNAL。URL 使用 http://实际主机，内部 URL 末尾追加 /_internal，PEER 填真实出口 IP。按实际浏览器请求来源设置 EXTRA_ALLOWED_ORIGINS。更新后在各自 deploy 目录执行 docker compose up -d --force-recreate app nginx。检查商家关联与审核、商品浏览上报、广告审核、两媒体展示、曝光点击及结算。外层认证对跨域商品读取的影响需实测，勿关闭鉴权。
+单站保留 .invalid。联调前分别备份配置，统一 INTERNAL_KEY，保持数据库密码独立。广告平台迁移已有数据时保持原 AD_IDENTITY_KEY 有效值。商城填 PLATFORM_URL、PLATFORM_INTERNAL、PEER_PLATFORM_IP；广告平台填 SHOP_URL、SHOP_INTERNAL 和 PEER_SHOP_IP、PEER_NEWS_IP、PEER_FEED_IP；媒体填 SHOP_URL、PLATFORM_URL、PLATFORM_INTERNAL。URL 使用 http://实际主机，内部 URL 末尾追加 /_internal，PEER 填真实出口 IP。按实际浏览器请求来源设置 EXTRA_ALLOWED_ORIGINS。更新后在各自 deploy 目录执行 docker compose up -d --force-recreate app nginx。检查商家关联与审核、商品浏览上报、广告审核、两媒体展示、曝光点击及结算。联调时保留站内和站间鉴权。
 
 ## 版本与证据
 本版在原 quick-http 基础上，Dockerfile 改用站点隔离的 BuildKit 依赖缓存、单线程下载、详细日志；新增根 settings.xml 限定 central 镜像，首次失败后 5 秒重试一次，再失败尝试基础镜像默认仓库。deploy/deploy.sh 增加配置文件预检，deploy/README.md 更新文件名与排障。源码、SQL、Nginx、Compose 及测试脚本逐字节保持。原包在相邻 quick-http 目录，可用于回滚构建配置，不要覆盖线上目录或删除数据库卷。
