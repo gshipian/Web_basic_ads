@@ -190,7 +190,7 @@ public final class SiteDao implements AutoCloseable {
 
     public List<Map<String, Object>> lockDelivery(String id, String who, String site) throws Exception {
         return Database.query(connection,
-                "SELECT d.*,a.budget,a.spent FROM deliveries d JOIN ads a ON a.id=d.ad_id "
+                "SELECT d.*,a.budget,a.spent,a.product FROM deliveries d JOIN ads a ON a.id=d.ad_id "
                         + "WHERE d.id=? AND d.who=? AND d.site=? FOR UPDATE", id, who, site);
     }
 
